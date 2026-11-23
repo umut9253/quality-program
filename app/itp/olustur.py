@@ -16,7 +16,7 @@ from app.itp.dokuman import (DIS_KAPLAMALAR, IC_KAPLAMALAR, PSL_DEGERLERI, Bolum
                              Dokuman, ElleGirilecek, Metin, Sartname, Satir)
 from app.itp.hesap import BoruGirdisi, boru_hesapla
 from app.itp.kontrol import SATIRLAR, satir_kontrolu
-from app.itp.yer_tutucu import (BLOKLAR, URETECLER, YER_TUTUCULAR, SablonHatasi, grupla,
+from app.itp.yer_tutucu import (BLOK_EK, BLOKLAR, URETECLER, YER_TUTUCULAR, SablonHatasi, grupla,
                                 kalem_etiketi)
 from app.dil import _
 
@@ -68,19 +68,29 @@ def _kapsam(kosul, kalemler, sonuclar, yer):
     return [(k, r) for k, r in zip(kalemler, sonuclar) if getattr(k, alan) in izinli]
 
 
-def _kalemli(nolar, fn, *args):
-    """fn(*args) çağırır; EslesmeHatasi'na kalem no(lar)ını ekler."""
+@dataclasses.dataclass
+class _Ortam:
+    """Belge düzeyi, kalemden bağımsız bilgi (V-K-1): üretim zinciri boyunca tek nesne olarak
+    taşınır; bloklara BLOK_EK'e göre alan adlarıyla geçer. notlar: blokların eklediği Not'lar."""
+    firma: str
+    basinc_iki_ondalik: bool = False
+    mandrel_kararlari: dict | None = None
+    notlar: list = dataclasses.field(default_factory=list)
+
+
+def _kalemli(nolar, fn, *args, **kw):
+    """fn(*args, **kw) çağırır; EslesmeHatasi'na kalem no(lar)ını ekler."""
     try:
-        return fn(*args)
+        return fn(*args, **kw)
     except EslesmeHatasi as e:
         raise EslesmeHatasi(f"{kalem_etiketi(nolar, 'tr')}: {e}") from e
 
 
-def _parca(p, kapsam, dil, yer, firma):
+def _parca(p, kapsam, dil, yer, ortam):
     """Kabul parçası → parça tuple'ı (blok birden çok parça döndürebilir, 2026-11-03)."""
     if isinstance(p, str):
         adlar = yer_tutucu_adlari(p)
-        sabit = {"firma": firma} if "firma" in adlar else {}   # belge geneli: kalemden bağımsız
+        sabit = {"firma": ortam.firma} if "firma" in adlar else {}   # belge geneli: kalemden bağımsız
         adlar = [ad for ad in adlar if ad not in sabit]
         if not adlar:
             return (Metin(p.format_map(sabit) if sabit else p),)
@@ -95,18 +105,19 @@ def _parca(p, kapsam, dil, yer, firma):
         if p["blok"] not in BLOKLAR:
             raise SablonHatasi(_("{yer}: tanımsız blok '{d}'").format(yer=yer, d=p['blok']))
         sonuc = _kalemli([k.no for k, __ in kapsam], BLOKLAR[p["blok"]],
-                         [k for k, __ in kapsam], [r for __, r in kapsam], dil)
+                         [k for k, __ in kapsam], [r for __, r in kapsam], dil,
+                         **{a: getattr(ortam, a) for a in BLOK_EK.get(p["blok"], ())})
         return sonuc if isinstance(sonuc, tuple) else (sonuc,)
     if isinstance(p, dict) and "elle" in p:
         return (ElleGirilecek(p["elle"]),)
     raise SablonHatasi(_("{yer}: tanımsız kabul parçası {p!r}").format(yer=yer, p=p))
 
 
-def _kabul_parcalari(d, kapsam, dil, yer, firma):
-    return tuple(x for p in d["kabul"] for x in _parca(p, kapsam, dil, yer, firma))
+def _kabul_parcalari(d, kapsam, dil, yer, ortam):
+    return tuple(x for p in d["kabul"] for x in _parca(p, kapsam, dil, yer, ortam))
 
 
-def _satir(d, kapsam, dil, yer, firma):
+def _satir(d, kapsam, dil, yer, ortam):
     """Satır; "kosul" varsa yalnızca uyan kalemler üzerinden (uyan yoksa None). Kapsam
     bölümünkinden darsa karakteristiğe kalem etiketi eklenir."""
     yer = f"{yer} satır {d.get('no') or d.get('karakteristik')}"
@@ -125,15 +136,15 @@ def _satir(d, kapsam, dil, yer, firma):
                  sorumlu=d.get("sorumlu", ""), karakteristik=karakteristik,
                  frekans=d.get("frekans", ""), kayit=d.get("kayit", ""),
                  denetim=Denetim(d["firma"]),
-                 kabul=_kabul_parcalari(d, kapsam, dil, yer, firma))
+                 kabul=_kabul_parcalari(d, kapsam, dil, yer, ortam))
 
 
-def _satirlar(d, kapsam, dil, yer, firma):
+def _satirlar(d, kapsam, dil, yer, ortam):
     """Şablon satırı → Satir'lar. "kalite_basina": (grade, PSL) grubu başına bir Satir (Word
     ITP çekme); ilki no/aktivite/spec/sorumlu/karakteristik ve şablonun tüm kabul
     parçalarını taşır; sonrakilerde bu alanlar boş, kabulde yalnız bloklar ve son parça (atıf)
     kalır: genel dipnotlar her kalitede tekrarlanmaz."""
-    ilk = _satir(d, kapsam, dil, yer, firma)
+    ilk = _satir(d, kapsam, dil, yer, ortam)
     if ilk is None or not d.get("kalite_basina"):
         return () if ilk is None else (ilk,)
     yer = f"{yer} satır {d.get('no') or d.get('karakteristik')}"
@@ -149,7 +160,7 @@ def _satirlar(d, kapsam, dil, yer, firma):
                            if i == son or (isinstance(p, dict) and "blok" in p)])
     out = []
     for i, uyelar in enumerate(gruplar.values()):
-        kabul = _kabul_parcalari(d if i == 0 else devam, uyelar, dil, yer, firma)
+        kabul = _kabul_parcalari(d if i == 0 else devam, uyelar, dil, yer, ortam)
         bos = {} if i == 0 else dict(no="", aktivite="", spec="", sorumlu="", karakteristik="")
         out.append(dataclasses.replace(ilk, kabul=kabul, **bos))
     return tuple(out)
@@ -224,10 +235,13 @@ def _hesapla(k):
         raise EslesmeHatasi(_("Kalem {no}: {e}").format(no=k.no, e=e)) from e
 
 
-def olustur(sablon, baslik, kalemler, onek_duzelt=False, *, firma):
+def olustur(sablon, baslik, kalemler, onek_duzelt=False, *, firma, basinc_iki_ondalik=False,
+            mandrel_kararlari=None):
     """firma: belgeyi üreten firmanın adı (ayardan); şablondaki {firma} yer tutucusunu doldurur
-    ve Dokuman.firma olur. Boşsa ValueError (sessiz yer tutucu yok)."""
+    ve Dokuman.firma olur. Boşsa ValueError (sessiz yer tutucu yok). basinc_iki_ondalik (V-K-1) ve
+    mandrel_kararlari belge düzeyi ortamla bloklara iner (karar.py hesaplar)."""
     firma = ad_dogrula(firma)
+    ortam = _Ortam(firma, basinc_iki_ondalik, mandrel_kararlari)
     s = sablon_modulu(sablon)
     kalemler = tuple(kalemler)
     nolar = [k.no for k in kalemler]
@@ -257,7 +271,7 @@ def olustur(sablon, baslik, kalemler, onek_duzelt=False, *, firma):
         for d in b.get("satirlar", ()):
             kontrol = _kontrol(s.AD, d)
             yeni = tuple(dataclasses.replace(x, kontrol=kontrol)
-                         for x in _satirlar(d, kapsam, s.DIL, yer, firma))
+                         for x in _satirlar(d, kapsam, s.DIL, yer, ortam))
             if "sonra" in d:
                 satirlar = _araya_koy(satirlar, d["sonra"], yeni, yer)
                 continue
@@ -276,4 +290,4 @@ def olustur(sablon, baslik, kalemler, onek_duzelt=False, *, firma):
                    bolumler=numaralari_sirala(bolumler,
                                               getattr(s, "AYRILMIS_BOLUMLER", ()),
                                               onek_duzelt),
-                   firma=firma)
+                   notlar=tuple(ortam.notlar), firma=firma)

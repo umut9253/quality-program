@@ -63,7 +63,7 @@ def test_sema6_dosyasi_yukseltilir(klasor):
         c.execute("ALTER TABLE kullanicilar DROP COLUMN dil")
         c.execute("PRAGMA user_version = 6")
     db = database.Database()
-    assert db._c.execute("PRAGMA user_version").fetchone()[0] == database.SEMA_SURUMU == 7
+    assert db._c.execute("PRAGMA user_version").fetchone()[0] == database.SEMA_SURUMU == 8
     k = K.giris(db._c, "ali", SIFRE)
     assert K.dil_oku(db._c, k.id) == "tr"
     assert len(list((klasor / "yedek").glob("kalite_SEMA6_YEDEK_*.db"))) == 1

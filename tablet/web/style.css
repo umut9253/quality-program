@@ -137,3 +137,26 @@ h2.bolum { font-size: 15px; text-transform: uppercase; letter-spacing: .06em; co
 .arac-cubugu .birincil { white-space: nowrap; }
 .birincil:disabled { opacity: .6; }
 .menu-dugme[hidden] { display: none; }
+
+/* ── ITP / Kalite Planı önizlemesi (Plan 5d-1, 2026-11-10) ── */
+.itp-bolum { margin: 22px 0 10px; font-size: 17px; }
+.itp-satir { padding: 12px 14px; margin-bottom: 8px; background: var(--yuzey2); border: 1px solid var(--cizgi);
+  border-radius: 10px; }
+.itp-satir.soluk { opacity: .55; }
+.itp-satir-ust { display: flex; gap: 8px; align-items: baseline; font-weight: 700; }
+.itp-isaret { color: var(--vurgu); }
+.itp-no { color: var(--soluk); font-variant-numeric: tabular-nums; }
+.itp-ad { overflow-wrap: anywhere; }
+.itp-aktivite, .itp-kunye, .itp-iz { color: var(--soluk); font-size: 13px; margin-top: 4px; overflow-wrap: anywhere; }
+.itp-iz { font-style: italic; }
+.itp-uygulanmaz { color: var(--uyari); font-weight: 600; margin-top: 4px; }
+.itp-metin { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.itp-elle { margin: 8px 0 0; padding: 6px 10px; border-radius: 8px; background: rgba(245,158,11,.16);
+  color: var(--uyari); font-weight: 600; }
+.itp-notlar { padding: 12px 14px; margin-bottom: 10px; border: 1px solid var(--uyari); border-radius: 10px;
+  overflow-wrap: anywhere; }
+.itp-notlar div { margin-top: 6px; font-size: 14px; }
+.itp-tablo-sar { overflow-x: auto; margin-top: 8px; }
+.itp-tablo { border-collapse: collapse; font-size: 13px; width: 100%; }
+.itp-tablo th, .itp-tablo td { border: 1px solid var(--cizgi); padding: 5px 8px; text-align: center; }
+.itp-tablo th { background: var(--yuzey); font-weight: 700; }

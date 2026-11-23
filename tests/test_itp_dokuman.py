@@ -95,3 +95,23 @@ def test_elle_girilecekler_tekrarsiz_ilk_gorunme_sirasi():
                     satir([ElleGirilecek("Mass tolerance")]),
                 )),))
     assert d.elle_girilecekler() == ("Lot size", "Mass tolerance", "Charpy")
+
+
+def test_kalem_kaplama_kalinligi_mm():
+    """Kalınlık mm olarak girilir (2026-11-11); eski kayıtların kalınlık sınıfı okunmaya devam eder."""
+    k = kalem(dis_kaplama="3LPE", kaplama_sinifi="B", kaplama_kalinligi=3.2)
+    assert (k.kaplama_kalinligi, k.kalinlik_sinifi) == (3.2, None)
+    with pytest.raises(ValueError, match="kaplama kalınlığı"):
+        kalem(dis_kaplama="3LPE", kaplama_sinifi="B", kaplama_kalinligi=0)
+    with pytest.raises(ValueError, match="kaplama kalınlığı"):
+        kalem(dis_kaplama="3LPE", kaplama_sinifi="B", kaplama_kalinligi="3")
+    with pytest.raises(ValueError, match="ikisi birden"):
+        kalem(dis_kaplama="3LPE", kaplama_sinifi="B", kalinlik_sinifi=2, kaplama_kalinligi=3.2)
+    with pytest.raises(ValueError, match="verilmez"):
+        kalem(dis_kaplama="FBE", kaplama_kalinligi=3.2)
+
+
+def test_kalem_kaplama_kalinligi_sonsuz_reddedilir():
+    """'inf' yazılırsa float olur ve > 0 sınamasını geçerdi; JSON kaydı da bozulurdu."""
+    with pytest.raises(ValueError, match="kaplama kalınlığı"):
+        kalem(dis_kaplama="3LPE", kaplama_sinifi="B", kaplama_kalinligi=float("inf"))

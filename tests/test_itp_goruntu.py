@@ -21,8 +21,8 @@ O = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(O)
 
 ORNEKLER = {"kurum_c": ("itp_en", O.KURUM_C_BASLIK, O.KURUM_C),
-            "kurum_a": ("kp_ciplak", O.KURUM_A_BASLIK, O.KURUM_A),
-            "kurum_a_kaplama": ("kp_kaplama", O.KURUM_A_BASLIK, O.KURUM_A_KAPLAMA)}
+            "kurum_as": ("kp_ciplak", O.KURUM_AS_BASLIK, O.KURUM_AS),
+            "kurum_as_kaplama": ("kp_kaplama", O.KURUM_AS_BASLIK, O.KURUM_AS_KAPLAMA)}
 
 
 @pytest.mark.parametrize("ad", ORNEKLER)
@@ -72,7 +72,7 @@ from app.itp.dokuman import Iz, Not  # noqa: E402
 
 
 def _kp5():
-    return olustur("kp_ciplak", O.KURUM_A_BASLIK, O.KURUM_A, firma=FIRMA)
+    return olustur("kp_ciplak", O.KURUM_AS_BASLIK, O.KURUM_AS, firma=FIRMA)
 
 
 def test_5c1_yeni_alanlar_gidis_donus():

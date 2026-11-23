@@ -376,3 +376,245 @@ def test_https_sertifika_ve_parmak_izi(ortam, tmp_path, capsys):
         assert "Traceback" not in capsys.readouterr().err
     finally:
         srv.shutdown(); srv.server_close()
+
+
+# ── ITP / KP: salt okunur (Plan 5d-1) ───────────────────────────────
+import dataclasses  # noqa: E402
+import importlib.util  # noqa: E402
+import io  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+import openpyxl  # noqa: E402
+
+from app.itp import kayit as R  # noqa: E402
+
+_YOL = Path(__file__).resolve().parent.parent / "tools" / "ornek_cikti.py"
+_spec = importlib.util.spec_from_file_location("ornek_cikti", _YOL)
+O = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(O)
+FIRMA_ADI = "ÖRNEK FİRMA"
+
+
+def musterili_kayit(db, baslik=None, kalemler=None):
+    """Başlıktaki müşteri için kart (yoksa) açar; ITP kaydını musteri_id ile kurar (2026-11-17)."""
+    from app import musteri as M
+    baslik = baslik or O.KURUM_AS_BASLIK
+    kid = next((i for i, r in db.musteri_sozlugu().items() if r["ad"] == baslik.musteri), None)
+    if kid is None:
+        kid = db.add_musteri(M.kayit_kur(baslik.musteri))
+    return R.kayit_kur("kp_ciplak", baslik, O.KURUM_AS if kalemler is None else kalemler,
+                       musteri_id=kid)
+
+
+@pytest.fixture
+def itp_ortam(ortam):
+    """ortam + firma adı + üç ITP kaydı: 1 aktarılmamış taslak, 2 aktarılmış taslak, 3 onaylı."""
+    adres, db = ortam
+    db.firma_kaydet(FIRMA_ADI, None, beklenen=db.firma())
+
+    def taslak(no):
+        return musterili_kayit(db, dataclasses.replace(O.KURUM_AS_BASLIK, dokuman_no=no, rev="0"))
+
+    def aktarilmis(no):
+        v = taslak(no)
+        return R.aktarim_kaydi(v, R.dokuman_uret(v, firma=FIRMA_ADI))
+    idler = [db.add_itp(taslak("KP-TASLAK")), db.add_itp(aktarilmis("KP-AKTARILDI"))]
+    kid = db.add_itp(aktarilmis("KP-ONAYLI"))
+    j = db.indeks("itp", kid)
+    db.update_itp(j, R.onayla(db.get_itp()[j], "05.11.2026", "yazı 1", "ali", FIRMA_ADI),
+                  anahtar=db.anahtar("itp", j))
+    return adres, db, idler + [kid]
+
+
+def _degisiklik_sayisi(db):
+    return db._c.execute("SELECT COUNT(*) FROM degisiklikler").fetchone()[0]
+
+
+def test_itp_listesi_tum_roller_gorur_buyuk_alan_gitmez(itp_ortam):
+    adres, db, idler = itp_ortam
+    for ad, indirebilir in (("ayse", False), ("ali", True), ("admin", True)):
+        s, _, g = iste(adres, "GET", "/api/itp", jeton=giris(adres, ad))
+        assert s == 200 and g["indirebilir"] is indirebilir
+        assert [k["_id"] for k in g["kayitlar"]] == idler
+        assert [k["excel"] for k in g["kayitlar"]] == [False, True, True]
+        assert all("goruntu" not in k and "son_aktarim" not in k for k in g["kayitlar"])
+    s, _, g = iste(adres, "GET", "/api/itp?q=onayl%C4%B1", jeton=giris(adres))
+    assert [k["no"] for k in g["kayitlar"]] == ["KP-ONAYLI"]
+
+
+def test_itp_oturumsuz_401(itp_ortam):
+    adres, __, idler = itp_ortam
+    for yol in ("/api/itp", f"/api/itp/{idler[0]}", f"/api/itp/{idler[2]}/excel"):
+        assert iste(adres, "GET", yol)[0] == 401
+
+
+def test_itp_detay_ve_onizleme(itp_ortam):
+    adres, __, idler = itp_ortam
+    s, _, g = iste(adres, "GET", f"/api/itp/{idler[0]}", jeton=giris(adres, "ayse"))
+    assert s == 200 and g["no"] == "KP-TASLAK" and g["onizleme_hatasi"] is None
+    assert g["onizleme"]["bolumler"] and g["onizleme"]["bolumler"][0]["satirlar"]
+    assert g["indirebilir"] is False
+    assert iste(adres, "GET", "/api/itp/99999", jeton=giris(adres))[0] == 404
+    assert iste(adres, "GET", "/api/itp/abc", jeton=giris(adres))[0] == 404
+
+
+def test_itp_detay_firma_adi_yoksa_mesaj(ortam):
+    adres, db = ortam
+    kid = db.add_itp(musterili_kayit(db))
+    s, _, g = iste(adres, "GET", f"/api/itp/{kid}", jeton=giris(adres))
+    assert s == 200 and g["onizleme"] is None and "Firma adı" in g["onizleme_hatasi"]
+
+
+def test_itp_excel_indirme(itp_ortam):
+    adres, __, idler = itp_ortam
+    for kid, ad in ((idler[1], "KP-AKTARILDI_Rev0.xlsx"), (idler[2], "KP-ONAYLI_Rev0.xlsx")):
+        s, h, b = iste(adres, "GET", f"/api/itp/{kid}/excel", jeton=giris(adres))
+        assert s == 200
+        assert h["Content-Type"] == ("application/vnd.openxmlformats-officedocument."
+                                     "spreadsheetml.sheet")
+        assert h["Content-Disposition"] == f'attachment; filename="{ad}"'
+        assert h["X-Content-Type-Options"] == "nosniff" and h["Cache-Control"] == "no-store"
+        assert openpyxl.load_workbook(io.BytesIO(b)).sheetnames == ["Kalite Planı"]
+
+
+def test_itp_excel_okuyucu_403_aktarilmamis_409(itp_ortam):
+    adres, __, idler = itp_ortam
+    s, _, g = iste(adres, "GET", f"/api/itp/{idler[2]}/excel", jeton=giris(adres, "ayse"))
+    assert s == 403 and "hata" in g
+    s, _, g = iste(adres, "GET", f"/api/itp/{idler[0]}/excel", jeton=giris(adres))
+    assert s == 409 and "masaüstü" in g["hata"]
+    assert iste(adres, "GET", "/api/itp/99999/excel", jeton=giris(adres))[0] == 404
+
+
+@pytest.mark.parametrize("yontem, yol", [("POST", "/api/itp"), ("PUT", "/api/itp/{id}"),
+                                         ("DELETE", "/api/itp/{id}?surum=1"),
+                                         ("POST", "/api/itp/{id}/excel")])
+def test_itp_yazma_yontemleri_405_ve_kayit_degismez(itp_ortam, yontem, yol):
+    adres, db, idler = itp_ortam
+    once = (_degisiklik_sayisi(db), database.bolum_kayitlari(database.db_yolu(), "itp"))
+    s, _, g = iste(adres, yontem, yol.format(id=idler[0]),
+                   {"veri": {"no": "X"}, "surum": 1} if yontem != "DELETE" else None,
+                   jeton=giris(adres, "admin"))
+    assert s == 405 and "hata" in g
+    assert (_degisiklik_sayisi(db), database.bolum_kayitlari(database.db_yolu(), "itp")) == once
+
+
+def test_itp_okuma_veritabanina_yazmaz(itp_ortam):
+    adres, db, idler = itp_ortam
+    j = giris(adres)
+    once = (_degisiklik_sayisi(db), database.bolum_kayitlari(database.db_yolu(), "itp"))
+    for yol in ("/api/itp", f"/api/itp/{idler[0]}", f"/api/itp/{idler[2]}",
+                f"/api/itp/{idler[2]}/excel"):
+        assert iste(adres, "GET", yol, jeton=j)[0] == 200
+    assert (_degisiklik_sayisi(db), database.bolum_kayitlari(database.db_yolu(), "itp")) == once
+
+
+def test_sartname_tablete_acik_degil(itp_ortam):
+    adres = itp_ortam[0]
+    assert iste(adres, "GET", "/api/sartname", jeton=giris(adres, "admin"))[0] == 404
+
+
+def test_itp_rakam_olmayan_ve_dev_id_404(itp_ortam):
+    # doğrulama ajanı DÜŞÜK-3: "²".isdigit() True ama int("²") hata; 5000 basamak int sınırını aşar
+    adres = itp_ortam[0]
+    j = giris(adres)
+    for yol in ("/api/itp/%C2%B2", "/api/itp/" + "9" * 5000, "/api/itp/%C2%B2/excel"):
+        s, _, g = iste(adres, "GET", yol, jeton=j)
+        assert s == 404, (yol[:30], s, g)
+
+
+def test_itp_bozuk_kayit_listeyi_dusurmez(itp_ortam):
+    # doğrulama ajanı DÜŞÜK-1: tek bozuk kayıt herkes için 500 veriyordu
+    adres, db, idler = itp_ortam
+    db._c.execute("INSERT INTO itp (sira, veri) VALUES (99, ?)",
+                  (json.dumps({"no": "BOZUK", "rev": "0", "durum": "taslak"}),))
+    db._c.commit()
+    s, _, g = iste(adres, "GET", "/api/itp", jeton=giris(adres))
+    assert s == 200 and [k["durum"] for k in g["kayitlar"]] == ["taslak", "taslak", "onayli", "bozuk"]
+    bozuk = g["kayitlar"][-1]["_id"]
+    s, _, g = iste(adres, "GET", f"/api/itp/{bozuk}", jeton=giris(adres))
+    assert s == 409 and "bozuk" in g["hata"]
+    s, _, g = iste(adres, "GET", f"/api/itp/{bozuk}/excel", jeton=giris(adres))
+    assert s == 409 and "bozuk" in g["hata"]
+
+
+def test_musteri_bolumu_tablete_acik_degil(itp_ortam):
+    """Müşteri listesi (iletişim dahil) ağa çıkmaz: genel yazma/okuma uçları yalnız BOLUMLER."""
+    adres, db, __ = itp_ortam
+    assert db.get_musteri()                                  # kart var, ama:
+    for yol in ("/api/musteri", "/api/musteri/1"):
+        assert iste(adres, "GET", yol, jeton=giris(adres, "ayse"))[0] == 404
+    assert "musteri" not in iste(adres, "GET", "/api/ozet", jeton=giris(adres))[2]
+
+
+# ── Antigravity 5d1-VK raporu (2026-11-17) ──
+def test_ag_vk04_arama_bozuk_alanli_kayit_500_vermez(itp_ortam):
+    adres, db, idler = itp_ortam
+    v = database.bolum_kayitlari(database.db_yolu(), "itp")[0]
+    v.pop("_id"); v.pop("_surum")
+    v["no"] = 12345
+    v["baslik"] = dict(v["baslik"], musteri=999)
+    db._c.execute("INSERT INTO itp (sira, veri) VALUES (99, ?)", (json.dumps(v),))
+    db._c.commit()
+    s, _, g = iste(adres, "GET", "/api/itp?q=KP", jeton=giris(adres))
+    assert s == 200 and len(g["kayitlar"]) == 3 and iste(
+        adres, "GET", "/api/itp?q=12345", jeton=giris(adres))[2]["kayitlar"][0]["no"] == 12345
+
+
+def test_ag_vk05_bozuk_goruntu_turu_excel_409(itp_ortam):
+    adres, db, idler = itp_ortam
+    v = database.bolum_kayitlari(database.db_yolu(), "itp")[2]
+    v.pop("_id"); v.pop("_surum")
+    v["goruntu"] = {"__tur": ["Dokuman"]}
+    db._c.execute("UPDATE itp SET veri = ? WHERE id = ?", (json.dumps(v), idler[2]))
+    db._c.commit()
+    s, _, g = iste(adres, "GET", f"/api/itp/{idler[2]}/excel", jeton=giris(adres))
+    assert s == 409 and "bozuk" in g["hata"]
+
+
+def test_ag_vk11_sozluk_olmayan_json_satiri_listeyi_dusurmez(itp_ortam):
+    adres, db, idler = itp_ortam
+    db._c.execute("INSERT INTO itp (sira, veri) VALUES (99, ?)", ("[1, 2]",))
+    db._c.commit()
+    s, _, g = iste(adres, "GET", "/api/itp", jeton=giris(adres))
+    assert s == 200 and len(g["kayitlar"]) == 4 and g["kayitlar"][-1]["durum"] == "bozuk"
+
+
+def test_ag_vk12_patch_json_405(itp_ortam):
+    adres, db, idler = itp_ortam
+    s, b, g = iste(adres, "PATCH", f"/api/itp/{idler[0]}", {"x": 1}, jeton=giris(adres, "admin"))
+    assert s == 405 and "hata" in g and "json" in b.get("Content-Type", "")
+
+
+def test_itp_tablet_kilitli_kayitta_guncel_kart_adi_ve_belgede_notu_iletisim_cikmaz(itp_ortam):
+    """V-M-14: kart adı düzeltilince kilitli kayıt tablette güncel adla görünür; V-M-8: telefon /
+    e-posta / adres ağa çıkmaz; kayıttaki ad kopyası (belge) değişmez."""
+    from app import musteri as M
+    adres, db, idler = itp_ortam
+    kid = db.get_itp()[db.indeks("itp", idler[2])]["musteri_id"]
+    j = db.indeks("musteri", kid)
+    eski_ad = db.get_musteri()[j]["ad"]
+    kart = dict(db.get_musteri()[j], ad="YENİ ÜNVAN A.Ş.", telefon="0555 000 11 22",
+                eposta="gizli@ornek.test", adres="Gizli Cad. 1")
+    db.update_musteri(j, kart, anahtar=db.anahtar("musteri", j))
+    s, __, g = iste(adres, "GET", "/api/itp", jeton=giris(adres))
+    onayli = next(k for k in g["kayitlar"] if k["_id"] == idler[2])
+    taslak = next(k for k in g["kayitlar"] if k["_id"] == idler[0])
+    assert onayli["musteri"] == "YENİ ÜNVAN A.Ş." and onayli["musteri_belgede"] == eski_ad
+    assert taslak["musteri"] == "YENİ ÜNVAN A.Ş." and taslak["musteri_belgede"] == ""   # taslak ad tazelendi
+    s, __, d = iste(adres, "GET", f"/api/itp/{idler[2]}", jeton=giris(adres))
+    assert s == 200 and d["musteri"] == "YENİ ÜNVAN A.Ş." and d["musteri_belgede"] == eski_ad
+    assert d["baslik"]["musteri"] == eski_ad                                     # S4: belge değişmez
+    for yanit in (g, d):
+        ham = json.dumps(yanit, default=str)
+        assert "0555" not in ham and "gizli@" not in ham and "Gizli Cad" not in ham
+
+
+def test_ek1_yasak_kontrol_karakteri_excel_409(ortam):
+    """XML'de yasak karakterli başlık: tablet Excel'i 500 değil 409 + anlaşılır mesaj (Antigravity D-D1)."""
+    adres, db = ortam
+    db.firma_kaydet(FIRMA_ADI, None, beklenen=db.firma())
+    v = musterili_kayit(db, dataclasses.replace(O.KURUM_AS_BASLIK, dokuman_no="A\x0bB", rev="0"))
+    kid = db.add_itp(R.aktarim_kaydi(v, R.dokuman_uret(v, firma=FIRMA_ADI)))
+    s, _, g = iste(adres, "GET", f"/api/itp/{kid}/excel", jeton=giris(adres))
+    assert s == 409 and "görünmez karakter" in g["hata"]

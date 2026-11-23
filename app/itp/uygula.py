@@ -16,6 +16,7 @@ import dataclasses
 import re
 
 from app.itp.dokuman import Bolum, Denetim, Iz, KalemTablosu, Metin, Not, Sartname, Satir
+from app.itp.karar import MANDREL_SUTUN
 from app.itp.kontrol import KONTROLLER
 from app.itp.olustur import ayrilmis_bolumler, numaralari_sirala
 from app.itp.sartname import (_SATIR_ADI, SATIR_ALANLARI, YURURLUKTE, SartnameHatasi,
@@ -41,8 +42,9 @@ class CakismaSorusu(Exception):
     """Aynı katmanda aynı hücreye farklı değer (K2/B7). 5c-2 sorar; cevap siparis_ozel'e
     ("madde": None) yazılır."""
 
-    def __init__(self, kontrol, sutun, adaylar, ad=None):
+    def __init__(self, kontrol, sutun, adaylar, ad=None, tasinan=()):
         self.kontrol, self.sutun, self.adaylar = kontrol, sutun, tuple(adaylar)
+        self.tasinan = tuple(tasinan)   # yedek satıra taşınan maddelerin kontrolleri (doğrulama O-2b)
         super().__init__(_("{k} / {s}: şartnameler farklı değer veriyor: {a}").format(
             k=ad or kontrol, s=_(_SATIR_ADI.get(sutun, sutun)),
             a="; ".join(f"{e} {kay}: {x}" for e, kay, x in self.adaylar)))
@@ -177,6 +179,17 @@ def _yeni_bolumlu(m):
     return m.madde["tur"] == "ek_satir" and bool(m.madde.get("yeni_bolum"))
 
 
+# Dokümanda kendi satırı olmayan kontrolün maddesi şu satıra yazılır (KP çıplak; kullanıcı kararı
+# 2026-11-09, firma kontrol planı düzeni): numune alma → "Lot" (V-5c1-7), bobin et kalınlığı → "Et kalınlığı"
+# (V-5c1-6). Uygulanmaz maddeler ve sipariş kararları taşınmaz; taşınan madde satırın kendi
+# uygulanmazını ezemez.
+YEDEK_SATIR = {"numune_alma": "lot", "bobin_kabul": "et_kalinligi"}
+# Madde kontrolün dokümandaki her geçişine yazılır (V-5c1-10; kullanıcı kararı 2026-11-09): satırlar
+# ayrı şey söylüyor (ör. neye göre kalibre edilir / neye göre kontrol edilir). Diğer kontrollerde
+# ikinci satırlar alt parametredir (ör. kaplama koşulları); madde yalnız ilk satıra yazılır.
+TUM_SATIRLAR = frozenset({"ut_kalibrasyon", "hidrostatik_gosterge", "kaplama_hammadde"})
+
+
 class _Is:
     """Uygulama sırasında değişen doküman ([no, başlık, [Satir]] listesi) ve notlar."""
 
@@ -264,41 +277,54 @@ class _Is:
                     "kalktı; standart metin önizlemede görünür.")
                     .format(atif=_("Sipariş düzeltmesi"), ad=ad, x="; ".join(kayip))))
 
-    def _bul(self, kontrol):
+    def _baslar(self, kontrol):
+        """Kontrolün dokümandaki her geçişinin ilk satırı (devam satırları hariç)."""
+        out = []
         for bi, (__, __, satirlar) in enumerate(self.bolumler):
+            bas = None
             for si, s in enumerate(satirlar):
-                if s.kontrol == kontrol:
-                    return bi, si
-        return None
+                if s.kontrol != kontrol:
+                    bas = None
+                elif bas is None or not _devam_mi(satirlar[bas], s):
+                    bas = si
+                    out.append((bi, si))
+        return out
 
     def uygula(self, ms, kontrol):
         ms = sorted(ms, key=lambda m: m.katman)          # kararlı: aynı katmanda seçim sırası
         ad = self.ad(kontrol)
-        yer = self._bul(kontrol)
-        if yer is None:
+        yerler = self._baslar(kontrol)
+        if kontrol not in TUM_SATIRLAR:
+            yerler = yerler[:1]
+        if not yerler:
             for m in ms:
                 self.notlar.append(Not("karsiligi_yok", _(
                     "{atif}: «{ad}» kontrolünün bu dokümanda satırı yok; madde uygulanmadı.")
                     .format(atif=m.atif or _("Sipariş kararı"), ad=ad)))
             return
-        bi, si = yer
         uyg = [m for m in ms if m.madde["tur"] == "uygulanmaz"]
         diger = [m for m in ms if m.madde["tur"] != "uygulanmaz"]
         # uygulanmaz da katmana tabi (doğrulama YÜKSEK-1): üst katmanda başka madde varsa ezilir;
         # eşit ya da üstteyse kontrolün tüm satırları (yeni bölüm satırları dahil) uygulanmaz
+        # yedek satıra taşınan (başka kontrolün) maddeler satırın uygulanmazını ezemez (doğrulama O-1)
+        yerli = [m for m in diger if m.madde["kontrol"] == kontrol]
         uyg_gecerli = bool(uyg) and (max(m.katman for m in uyg)
-                                     >= max((m.katman for m in diger), default=0))
+                                     >= max((m.katman for m in yerli), default=0))
         for m in (uyg if not uyg_gecerli else ()):
             self.notlar.append(Not("ezildi", _(
                 "{atif}: «{ad}» uygulanmaz maddesi üst öncelikli madde yüzünden uygulanmadı.")
                 .format(atif=m.atif, ad=ad)))
-        hucre = [m for m in diger if m.madde["tur"] in ("metin", "ek_satir")
-                 and not _yeni_bolumlu(m)]
-        if hucre:
-            self._hucreler(bi, si, kontrol, hucre, ad)
-        bolum = [m for m in diger if _yeni_bolumlu(m)]
+        # uygulanmaz geçerliyse satıra yedek satırdan taşınan (başka kontrolün) maddeler hiç uygulanmaz;
+        # hücre kararı da yalnız yerli maddelerden (Antigravity 5d1-VK BULGU-01; D-2 ile aynı kural)
+        hucre = [m for m in (yerli if uyg_gecerli else diger)
+                 if m.madde["tur"] in ("metin", "ek_satir") and not _yeni_bolumlu(m)]
+        kararlar = self._kararlar(kontrol, hucre, ad) if hucre else []
+        if kararlar:
+            for bi, si in reversed(yerler):      # sondan: devam satırı silinince indeks kaymasın
+                self._hucreler(bi, si, kararlar, ad)
+        bolum = [m for m in (yerli if uyg_gecerli else diger) if _yeni_bolumlu(m)]   # doğrulama D-2
         if bolum:
-            self._yeni_bolum(bi, bolum)
+            self._yeni_bolum(yerler[0][0], bolum)
         if uyg_gecerli:
             self._uygulanmaz(kontrol, uyg)
             for m in diger:
@@ -326,7 +352,8 @@ class _Is:
             kazanan = [(m, self.metin(x, m, sutun)) for m, x in yerine if m.katman == ust]
             if len({tr_fold(x) for __, x in kazanan}) > 1:
                 raise CakismaSorusu(kontrol, sutun, [(m.etiket, m.kaynak, x) for m, x in kazanan],
-                                    ad)
+                                    ad, sorted({m.madde["kontrol"] for m, __ in kazanan}
+                                               - {kontrol}))
             for m, __ in [p for p in yerine + ekler if p[0].katman < ust]:
                 self.notlar.append(Not("ezildi", _(
                     "{atif}: «{ad}» {sutun} için üst öncelikli değer geçerli; madde uygulanmadı.")
@@ -344,11 +371,20 @@ class _Is:
         izler, atiflar, korunan, kayip = list(s.izler), [], list(ek_atiflar), []
         for sutun, kazanan, ekler in kararlar:
             # aynı hücre daha önce değiştiyse standart, ilk izdeki metindir (Antigravity 5c-3 BULGU-03)
-            std = next((i.standart for i in izler if i.sutun == sutun and i.standart), None) or (
-                _kabul_metni(govde) if sutun == "kabul" else degerler[sutun])
+            # (standart "" olabilir: boş gövdeli satırda ilk izin boş standardı korunur; BULGU-09)
+            std = next((i.standart for i in izler if i.sutun == sutun), None)
+            if std is None:
+                std = _kabul_metni(govde) if sutun == "kabul" else degerler[sutun]
             if kazanan:
                 if sutun == "kabul":
                     tam, gomulu = _atif_topla(govde)
+                    # hücre daha önce değiştiyse gövdede şartnamenin ek metni de olabilir; "EN …" /
+                    # "ISO …" diye başlayanı standart atıf değildir, referansa taşınmaz (2026-11-10)
+                    # (standart gövde boş olabilir: kabulü yalnız atıf olan satır; doğrulama ORTA-2)
+                    onceki = [i for i in izler if i.sutun == "kabul"]
+                    if onceki:
+                        tam = [a for a in tam if a in onceki[0].standart]
+                        gomulu = [a for a in gomulu if a in onceki[0].standart]   # BULGU-09
                     korunan += tam
                     kayip += gomulu
                     govde = [Metin(kazanan[0][1])]
@@ -361,9 +397,16 @@ class _Is:
                 if sutun == "kabul":
                     if tr_fold(x) not in tr_fold(_kabul_metni(govde)):
                         govde.append(Metin(x))
+                    elif tr_fold(x) not in [tr_fold(q) for p in govde if isinstance(p, Metin)
+                                            for q in [p.metin] + p.metin.split("; ")]:
+                        self._zaten_var(m, s, sutun, x)    # "A; B" içindeki tam "B" parçadır (BULGU-18)
                 else:
-                    degerler[sutun] = _ekle(degerler[sutun], x)
-                izler.append(Iz(m.etiket, m.kaynak, sutun, "ek"))
+                    onceki = degerler[sutun]
+                    degerler[sutun] = _ekle(onceki, x)
+                    if degerler[sutun] == onceki and tr_fold(x) not in [
+                            tr_fold(p) for p in [onceki] + onceki.split("; ")]:
+                        self._zaten_var(m, s, sutun, x)
+                izler.append(Iz(m.etiket, m.kaynak, sutun, "ek", std))   # V-5c3-10
                 atiflar.append(m.atif)
         atiflar = [a for a in dict.fromkeys(korunan + atiflar) if a and a != atif]
         if atiflar:
@@ -375,10 +418,18 @@ class _Is:
             denetim=dataclasses.replace(s.denetim, firma=degerler["denetim"]),
             izler=tuple(izler)), kayip
 
-    def _hucreler(self, bi, si, kontrol, ms, ad):
-        kararlar = self._kararlar(kontrol, ms, ad)
-        if not kararlar:
-            return
+    def _zaten_var(self, m, s, sutun, x):
+        """V-K-3 (2026-11-10): ek metin hücredeki metnin bir parçası olduğu için eklenmedi (C2); tam
+        aynısı değilse farklı bir şart olabilir ("maks. 3" / "maks. 3,5 mm"), sessiz kalınmaz."""
+        n = Not("zaten_var", _(
+            "{atif}: «{ad}» {sutun} için ek metin («{x}») hücredeki metnin içinde geçtiği için "
+            "eklenmedi; farklı bir şartsa satırı kontrol edin.")
+            .format(atif=m.atif or _("Sipariş kararı"), ad=self.ad(s.kontrol),
+                    sutun=_(_SATIR_ADI[sutun]), x=x))
+        if n not in self.notlar:          # devam satırları / TUM_SATIRLAR: bir kez
+            self.notlar.append(n)
+
+    def _hucreler(self, bi, si, kararlar, ad):
         satirlar = self.bolumler[bi][2]
         devam = []
         j = si + 1
@@ -440,7 +491,9 @@ class _Is:
 def uygula(dokuman, secim, kayitlar, siparis_ozel=()):
     """dokuman: olustur çıktısı. secim: sipariş kaydının "sartnameler" listesi. kayitlar: şartname
     kayıt id → kayıt (aynı ailenin diğer revizyonları dahil). siparis_ozel: sipariş kaydının
-    "siparis_ozel" listesi. Boş seçim ve boş siparis_ozel → dokuman aynen döner."""
+    "siparis_ozel" listesi. Boş seçim ve boş siparis_ozel → dokuman aynen döner. Mandrel cevapları
+    (V-K-2b) olustur'un işidir; burada süzülür."""
+    siparis_ozel = [o for o in siparis_ozel if o.get("sutun") != MANDREL_SUTUN]
     if not secim and not siparis_ozel:
         return dokuman
     dil = dokuman.dil
@@ -469,9 +522,27 @@ def uygula(dokuman, secim, kayitlar, siparis_ozel=()):
                 "id": "", "kontrol": o["kontrol"], "grup": "", "kaynak": "", "tur": "metin",
                 "sutun": o["sutun"], "metin": o["metin"]}))
     is_ = _Is(dokuman, siparis_ozel)
-    for kontrol in dict.fromkeys(m.madde["kontrol"] for m in maddeler):
-        is_.uygula([m for m in maddeler if m.madde["kontrol"] == kontrol], kontrol)
+    var = {s.kontrol for b in dokuman.bolumler for s in b.satirlar}
+
+    def hedef(m):
+        k = m.madde["kontrol"]
+        if (k not in var and m.madde["tur"] != "uygulanmaz" and m.katman != SIPARIS
+                and YEDEK_SATIR.get(k) in var):          # sipariş kararı taşınmaz (doğrulama O-2)
+            return YEDEK_SATIR[k]
+        return k
+    gruplar = {}
+    for m in maddeler:
+        gruplar.setdefault(hedef(m), []).append(m)
+    for kontrol, ms in gruplar.items():
+        is_.uygula(ms, kontrol)
     is_.hedefli_uygula([o for o in siparis_ozel if o.get("madde") is None and "satir" in o])
+    for o in siparis_ozel:     # doğrulama O-2b: başka şablonda yedek satır çelişkisiyle verilen karar
+        if o.get("madde") is None and any(k in var for k in o.get("tasinan", ())):
+            is_.notlar.append(Not("uyari", _(
+                "Sipariş kararı: «{ad}» / {sutun} kararı başka şablonda «{diger}» maddeleriyle "
+                "birlikte verildi; bu dokümanda doğru satırda olduğunu kontrol edin.")
+                .format(ad=is_.ad(o["kontrol"]), sutun=_(_SATIR_ADI.get(o["sutun"], o["sutun"])),
+                        diger=", ".join(is_.ad(k) for k in o["tasinan"]))))
     return dataclasses.replace(
         dokuman, sartnameler=tuple(sartnameler), bolumler=is_.sonuc(),
         notlar=dokuman.notlar + tuple(_yeni_rev_notlari(secilen, kayitlar)) + tuple(is_.notlar))

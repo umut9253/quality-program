@@ -560,6 +560,7 @@ QFrame#alert_bar_red {
 QWidget#olcu_sutun { background: transparent; }
 QLabel#home_section { font-size: 12px; font-weight: 700; color: %(text_muted)s; letter-spacing: 0.8px; }
 QLabel#home_sub { font-size: 12px; color: %(text_muted)s; }
+QLabel#musteri_hata { color: %(danger_text)s; font-weight: bold; }
 QLabel#kart_baslik { font-size: 16px; font-weight: bold; color: %(text_bright)s; }
 QLabel#olcu_baslik { font-size: 11px; font-weight: 700; color: %(text_muted)s; letter-spacing: 0.6px; }
 QLabel#olcu_toplam { font-size: 34px; font-weight: bold; color: %(text_bright)s; }

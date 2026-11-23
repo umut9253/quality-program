@@ -124,3 +124,11 @@ def test_duzeltme_yaz_bul_kaldir():
     oz2 = SS.duzeltme_yaz(oz, h, "kabul", "tr", "Daha yeni")
     assert len(oz2) == 1 and oz2[0]["metin"]["tr"] == "Daha yeni"
     assert SS.duzeltme_yaz(oz2, h, "kabul", "tr", None) == []
+
+
+def test_vk2b_ozel_temizle_mandrel_karari():
+    m = {"kontrol": "kilavuzlu_bukme", "sutun": "mandrel", "kaynak": "siparis", "madde": None,
+         "kalem": {"D": 114.3, "t": 6.0, "grade": "X65M"}, "karar": "anlasma", "deger": None}
+    assert SS.ozel_temizle([m], []) == [m]
+    assert SS.ozel_temizle([m], [], kararlar_da=True) == []
+    assert SS.ozel_temizle(OZEL + [m], [{"id": 3, "gruplar": []}], kararlar_da=True) == [OZEL[2]]

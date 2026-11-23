@@ -16,7 +16,7 @@ from .widgets import page_header, ro_item
 from .dil import N_, _
 
 BOLUM_ADI = {"wps": N_("WPS"), "pqr": N_("PQR"), "std": N_("Standart"), "cert": N_("Sertifika"),
-             "itp": N_("ITP / KP"), "sartname": N_("Şartname"), "ayarlar": N_("Firma Bilgileri")}
+             "itp": N_("ITP / KP"), "sartname": N_("Şartname"), "musteri": N_("Müşteri"), "ayarlar": N_("Firma Bilgileri")}
 ISLEM_ADI = {"ekle": N_("Eklendi"), "guncelle": N_("Güncellendi"), "sil": N_("Silindi")}
 OLAY_ADI = {"giris": N_("Giriş"), "giris_basarisiz": N_("Hatalı giriş"), "hesap_kalici_kilit": N_("Hesap kilitlendi"),
             "kullanici_ekle": N_("Kullanıcı eklendi"), "rol_degistir": N_("Rol değişti"),
@@ -24,7 +24,10 @@ OLAY_ADI = {"giris": N_("Giriş"), "giris_basarisiz": N_("Hatalı giriş"), "hes
             "kilit_ac": N_("Kilit açıldı"), "sifre_degistir": N_("Şifre değişti"),
             "sifre_sifirla": N_("Şifre sıfırlandı"), "itp_kilitli_sil": N_("Kilitli ITP/KP silindi"),
             "sartname_kilitli_sil": N_("Kilitli şartname silindi"),
-            "sartname_kilitli_duzelt": N_("Kilitli şartname düzeltildi")}
+            "sartname_kilitli_duzelt": N_("Kilitli şartname düzeltildi"),
+            "itp_musteri_bagla": N_("Kilitli ITP/KP'ye müşteri bağlandı"),
+            "itp_musteri_yeniden_bagla": N_("Kilitli ITP/KP müşteri bağlantısı değiştirildi"),
+            "musteri_birlestir_kilitli": N_("Onaylı kayıt içeren müşteri kartı birleştirildi")}
 
 
 def _tablo(basliklar):

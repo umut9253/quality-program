@@ -363,6 +363,8 @@ def test_firma_sayfasi_gecersiz_logo_ve_cakisma(db, tmp_path):
 # ── Arayüz dili (spec 2026-11-02 D2) ─────────────────────────────────────
 def test_dil_dugmesi_kaydeder_ve_pencereyi_yeniden_kurar(db):
     from app import dil
+    from app import musteri as musteri_kural
+    db.add_musteri(musteri_kural.kayit_kur("ÖRNEK MÜŞTERİ A.Ş."))   # müşteri yoksa ITP açılmaz (G4)
     w = pencere(db, "ali")
     try:
         assert dil.etkin() == "tr" and w.title_bar.btn_dil.text() == "EN"

@@ -31,7 +31,7 @@ import sys
 from PyQt6.QtWidgets import QApplication, QMessageBox
 from PyQt6.QtGui import QFont
 
-from app import __app_name__
+from app import __app_name__, tek_ornek
 from app.database import Database, VeritabaniHatasi
 from app.giris_penceresi import oturum_ac
 from app.main_window import MainWindow
@@ -61,6 +61,16 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName(__app_name__)
     app.setFont(QFont("Segoe UI", 10))
+    # Tek örnek kilidi: ikinci örnek veritabanını hiç açmadan çıkar (tablet sunucusu ayrı süreçtir,
+    # bu kilidi kullanmaz). Kilit programın ömrü boyunca tutulur: değişkeni bırakma.
+    try:
+        kilit = tek_ornek.kilit_al()
+    except OSError as e:            # kilit dosyası yazılamıyor: "zaten açık" diye yanıltma
+        QMessageBox.critical(None, __app_name__, str(e))
+        sys.exit(1)
+    if kilit is None:
+        QMessageBox.information(None, __app_name__, "Program zaten açık. Açık pencereyi kullanın.")
+        sys.exit(0)
     try:
         db = Database()
     except VeritabaniHatasi as e:   # bozuk DB / taşınamayan data.json: sessiz örnek veri yok

@@ -13,6 +13,7 @@ fonksiyonu testler için enjekte edilebilir. Girdi değişince eski doküman ge�
 
 import copy
 import importlib.util
+import re
 from datetime import date
 from pathlib import Path
 
@@ -20,27 +21,33 @@ from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QLineEdit, QComboBox,
     QPushButton, QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem,
     QMessageBox, QFileDialog, QSplitter, QHeaderView, QMenu, QDialog, QDialogButtonBox,
-    QCheckBox, QInputDialog, QPlainTextEdit,
+    QCheckBox, QInputDialog, QPlainTextEdit, QListWidget, QListWidgetItem,
 )
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QBrush, QColor
 
 from . import dil, kimlik
+from . import musteri as musteri_kural
 from .firma import Firma
+from .search_utils import matches_query
 from .widgets import page_header
 from .itp import kayit as itp_kayit
 from .itp.aralik import EslesmeHatasi
-from .itp.dokuman import (AMACLAR, DIS_KAPLAMALAR, IC_KAPLAMALAR, KALINLIK_SINIFLARI,
+from .itp import kaplama as KAPL
+from .itp.hesap import pm as boru_pm
+from .itp.karar import (basinc_iki_ondalik, mandrel_anahtari, mandrel_karari_yaz,
+                        mandrel_kararlari)
+from .itp.dokuman import (AMACLAR, DIS_KAPLAMALAR, IC_KAPLAMALAR,
                           KAPLAMA_SINIFLARI, PSL_DEGERLERI, Baslik, ElleGirilecek, Kalem, KalemTablosu, Metin)
 from .itp.excel import excel_yaz
 from .itp.olustur import NumaraOnekiHatasi, olustur
 from .itp.sartname import _SATIR_ADI
-from .itp.siparis_secim import (NOT_ADI, duzeltme_bul, duzeltme_yaz, hucre_metni, isaret,
+from .itp.siparis_secim import (NOT_ADI, _sira, duzeltme_bul, duzeltme_yaz, hucre_metni, isaret,
                                 iz_metni, ozel_temizle, satir_hedefi, secim_kontrol,
                                 secim_ozeti, secim_satirlari)
 from .itp.uygula import CakismaSorusu, CeviriSorusu, UygulamaHatasi, uygula
 from .itp.veri.api5l_47 import MALZEME
-from .itp.yer_tutucu import SablonHatasi
+from .itp.yer_tutucu import MandrelSorusu, SablonHatasi, sayi
 from .dil import N_, _
 
 # (görünen ad, olustur şablon kodu)
@@ -58,22 +65,21 @@ BASLIK_ALANLARI = (
 )
 
 SUTUNLAR = (N_("No"), N_("PSL"), N_("Kalite"), N_("D (mm)"), N_("t (mm)"), N_("Boy (m)"), N_("Miktar (m)"), N_("Amaç"),
-            N_("Dış Kaplama"), N_("Kaplama Sınıfı"), N_("Kalınlık Sınıfı"), N_("İç Kaplama"))
+            N_("Dış Kaplama"), N_("Kaplama Sınıfı"), N_("Kaplama Kalınlığı (mm)"), N_("İç Kaplama"))
 (C_NO, C_PSL, C_KALITE, C_D, C_T, C_BOY, C_MIKTAR, C_AMAC, C_KAPLAMA, C_SINIF, C_KALINLIK,
  C_IC_KAPLAMA) = range(len(SUTUNLAR))
 SAYI_SUTUNLARI = {C_D: "D", C_T: "t", C_BOY: "boy", C_MIKTAR: "miktar"}
 YOK = "—"   # sınıfı olmayan kaplamada kaplama/kalınlık sınıfı
 
 HATALAR = (ValueError, SablonHatasi, EslesmeHatasi, UygulamaHatasi)
-SORU_SINIRI = 50              # bir «Oluştur»da en çok soru (V-5c2-6); 50. cevaptan sonra da denenir
 GRI = QColor(128, 128, 128)   # uygulanmaz satır (V-5c2-8)
 ORNEK_YOL = Path(__file__).resolve().parent.parent / "tools" / "ornek_cikti.py"
 
 # (menü adı, örnek kodu) — kod → (başlık, kalemler, şablon) _ornek_siparis'te (V-4-5)
 ORNEK_SECENEKLERI = (
     (N_("Örnek ITP (EN), 4 kalem"), "kurum_c"),
-    (N_("Örnek Kalite Planı, çıplak boru"), "kurum_a"),
-    (N_("Örnek Kalite Planı, kaplama"), "kurum_a_kaplama"),
+    (N_("Örnek Kalite Planı, çıplak boru"), "kurum_as"),
+    (N_("Örnek Kalite Planı, kaplama"), "kurum_as_kaplama"),
 )
 
 
@@ -100,8 +106,8 @@ def _ornek_siparis(ad="kurum_c"):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return {"kurum_c": (mod.KURUM_C_BASLIK, mod.KURUM_C, "itp_en"),
-            "kurum_a": (mod.KURUM_A_BASLIK, mod.KURUM_A, "kp_ciplak"),
-            "kurum_a_kaplama": (mod.KURUM_A_BASLIK, mod.KURUM_A_KAPLAMA, "kp_kaplama")}[ad]
+            "kurum_as": (mod.KURUM_AS_BASLIK, mod.KURUM_AS, "kp_ciplak"),
+            "kurum_as_kaplama": (mod.KURUM_AS_BASLIK, mod.KURUM_AS_KAPLAMA, "kp_kaplama")}[ad]
 
 
 class SartnameSecDialog(QDialog):
@@ -137,7 +143,7 @@ class SartnameSecDialog(QDialog):
             oge = self._oge(self.agac, metin, s["id"], True)
             oge.setData(0, Qt.ItemDataRole.UserRole + 1, list(s["gruplar"]))
         L.addWidget(self.agac, 1)
-        self.chk_temizle = QCheckBox(_("Sipariş kararlarını (çakışma cevaplarını) temizle"))
+        self.chk_temizle = QCheckBox(_("Sipariş kararlarını (çakışma ve mandrel cevaplarını) temizle"))
         L.addWidget(self.chk_temizle)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
                               | QDialogButtonBox.StandardButton.Cancel)
@@ -164,6 +170,74 @@ class SartnameSecDialog(QDialog):
                                for j in range(oge.childCount())
                                if oge.child(j).checkState(0) == Qt.CheckState.Checked]})
         return secim, self.chk_temizle.isChecked()
+
+
+class MusteriSecDialog(QDialog):
+    """Müşteri listesinden aktif bir müşteri seçtirir (Türkçe harf katlamalı arama). kaynak():
+    {id: kart}; pasif müşteri görünmez. yonet verilirse «Müşteriler…» düğmesi çıkar, pencere
+    kapanınca liste yenilenir (yeni eklenen müşteri hemen seçilebilir)."""
+
+    def __init__(self, kaynak, secili=None, parent=None, yonet=None):
+        super().__init__(parent)
+        self.setWindowTitle(_("Müşteri seç"))
+        self.setMinimumWidth(480)
+        self._kaynak, self._yonet, self._secili = kaynak, yonet, secili
+        L = QVBoxLayout(self)
+        self.arama = QLineEdit(); self.arama.setPlaceholderText(_("Ara (müşteri adı…)"))
+        self.arama.textChanged.connect(self._suz)
+        L.addWidget(self.arama)
+        self.liste = QListWidget()
+        self.liste.itemDoubleClicked.connect(lambda _oge: self._tamam())
+        L.addWidget(self.liste, 1)
+        self.lbl_bos = QLabel(); self.lbl_bos.setWordWrap(True)
+        L.addWidget(self.lbl_bos)
+        alt = QHBoxLayout()
+        self.btn_yonet = QPushButton(_("Müşteriler…")); self.btn_yonet.setObjectName("btn_ghost")
+        self.btn_yonet.setVisible(yonet is not None)
+        self.btn_yonet.clicked.connect(self._yonet_ac)
+        alt.addWidget(self.btn_yonet); alt.addStretch()
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
+                              | QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(self._tamam)
+        bb.rejected.connect(self.reject)
+        alt.addWidget(bb)
+        L.addLayout(alt)
+        self.yenile()
+
+    def yenile(self):
+        kartlar = {i: k for i, k in self._kaynak().items()
+                   if k.get("durum", musteri_kural.AKTIF) == musteri_kural.AKTIF}
+        self.liste.clear()
+        for i, k in sorted(kartlar.items(), key=lambda p: _sira(p[1]["ad"])):
+            oge = QListWidgetItem(k["ad"])
+            oge.setData(Qt.ItemDataRole.UserRole, i)
+            self.liste.addItem(oge)
+            if i == self._secili:
+                self.liste.setCurrentItem(oge)
+        self.lbl_bos.setText("" if kartlar else
+                             _("Kayıtlı müşteri yok. Önce «Müşteriler…» ile ekleyin."))
+        self._suz()
+
+    def _suz(self, *__):
+        q = self.arama.text()
+        for n in range(self.liste.count()):
+            self.liste.item(n).setHidden(not matches_query(q, self.liste.item(n).text()))
+
+    def _yonet_ac(self):
+        self._secili = self.sonuc()
+        secilen = self._yonet()    # Müşteriler penceresinde "Mevcut kartı kullan" (V-M-2) denen kart
+        if secilen is not None:
+            self._secili = secilen
+        self.yenile()
+
+    def _tamam(self):
+        if self.sonuc() is not None:
+            self.accept()
+
+    def sonuc(self):
+        """Seçili müşterinin kimliği (görünür seçim yoksa None)."""
+        oge = self.liste.currentItem()
+        return None if oge is None or oge.isHidden() else oge.data(Qt.ItemDataRole.UserRole)
 
 
 # karakteristik düzeltilmez: satır hedefinin anahtarıdır (5c-3 doğrulama YÜKSEK-1, V-5c3-7)
@@ -230,8 +304,22 @@ class HucreDuzeltDialog(QDialog):
 
 class ITPPage(QWidget):
     def __init__(self, mesaj=None, rol=None, on_kaydet=None, on_aktarim=None,
-                 on_listeye_don=None, firma=None, sartname_kayitlari=None):
+                 on_listeye_don=None, firma=None, sartname_kayitlari=None, musteriler=None,
+                 musteri_yonet=None, musteri_ekle=None, musteri_aktiflestir=None,
+                 musteri_anahtar=None):
         super().__init__()
+        # musteriler(): {id: müşteri kartı} (G4; müşteri listeden seçilir). Verilmezse müşteri alanı
+        # serbest metin kalır (bağımsız kullanım). musteri_yonet(): Müşteriler penceresini açar.
+        # musteri_ekle(ad): kart açar, kart id'sini (ya da vazgeçildi / hata ise None) döner; yalnız
+        # "Örnek sipariş yükle"de firma adı listede yoksa sorulduktan sonra çağrılır (V-M-6).
+        self._musteriler, self._musteri_yonet = musteriler, musteri_yonet
+        self._musteri_ekle = musteri_ekle
+        # musteri_aktiflestir(kid): pasif kartı aktif yapar, başarılıysa True (V-M-20 / V-M-17:
+        # firma adlı kart pasifse "Aktifleştirilsin mi?" sorulduktan sonra çağrılır)
+        self._musteri_aktiflestir = musteri_aktiflestir
+        self._musteri_anahtar = musteri_anahtar   # kid → (id, sürüm); soru açılmadan ÖNCE alınır
+        self.musteri_id = None
+        self.musteri_ozel_ad = None    # V-M-31: kart adından farklı belge adı (None = kartı izler)
         # sartname_kayitlari(): {id: şartname kaydı} (5c-2); verilmezse şartname satırı gizli
         self._sartname_kayitlari = sartname_kayitlari
         self.secim, self.siparis_ozel = [], []
@@ -248,6 +336,7 @@ class ITPPage(QWidget):
         self.salt_okunur = False
         self._kilitli_kayit = False
         self._yukleniyor = False
+        self._oto_yaziyor = False
         self._build()
         self.satir_ekle()
         self._gecersiz_kil()
@@ -283,7 +372,19 @@ class ITPPage(QWidget):
             ed.textChanged.connect(self._gecersiz_kil)
             r, c = divmod(i, 5)
             grid.addWidget(QLabel(_(etiket)), r * 2, c)
-            grid.addWidget(ed, r * 2 + 1, c)
+            if ad == "musteri":     # alan QLineEdit kalır (döngüler bozulmasın); yanında «Seç…»
+                kutu = QHBoxLayout(); kutu.setSpacing(4)
+                self.btn_musteri = QPushButton(_("Seç…")); self.btn_musteri.setObjectName("btn_ghost")
+                self.btn_musteri.clicked.connect(self.musteri_sec)
+                # V-M-31: belgedeki müşteri adını sonradan değiştirme
+                self.btn_belge_adi = QPushButton(_("Belge adı…"))
+                self.btn_belge_adi.setObjectName("btn_ghost")
+                self.btn_belge_adi.clicked.connect(lambda _=False: self.belge_adi_duzenle())
+                kutu.addWidget(ed, 1); kutu.addWidget(self.btn_musteri)
+                kutu.addWidget(self.btn_belge_adi)
+                grid.addLayout(kutu, r * 2 + 1, c)
+            else:
+                grid.addWidget(ed, r * 2 + 1, c)
             self.alanlar[ad] = ed
         L.addLayout(grid)
 
@@ -325,12 +426,15 @@ class ITPPage(QWidget):
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(40)   # hücre içi combobox'lar için
         # Tema form dolgusu (8px 13px) hücreye sığmıyor; tablo içi combobox'lar sıkı dolgulu
-        self.table.setStyleSheet("QComboBox { padding: 2px 8px; border-radius: 6px; }")
+        # Aynı dolgu hücre düzenleyicisinde (QLineEdit) yazıya 19x6 px bırakıyordu: yazı kesiliyordu
+        self.table.setStyleSheet("QComboBox { padding: 2px 8px; border-radius: 6px; }"
+                                 "QLineEdit { padding: 0px 3px; border-radius: 4px; }")
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         # son sütun esnemez: tam ekranda İç Kaplama boşluğu doldurup aşırı genişliyordu
         self.table.horizontalHeader().setStretchLastSection(False)
         self.table.itemChanged.connect(self._gecersiz_kil)
+        self.table.itemChanged.connect(self._hucre_degisti)
 
         self.tree = QTreeWidget()
         self.tree.setColumnCount(3)
@@ -453,13 +557,79 @@ class ITPPage(QWidget):
         kaplama = self.table.cellWidget(r, C_KAPLAMA).currentData()
         siniflar = KAPLAMA_SINIFLARI.get(kaplama)
         if siniflar is None:
-            cb_s, cb_t = self._combo([YOK]), self._combo([YOK])
-            cb_s.setEnabled(False); cb_t.setEnabled(False)
+            cb_s = self._combo([YOK])
+            cb_s.setEnabled(False)
         else:
             cb_s = self._combo(siniflar, kalem.kaplama_sinifi if kalem else None)
-            cb_t = self._combo(KALINLIK_SINIFLARI, kalem.kalinlik_sinifi if kalem else None)
+            cb_s.currentIndexChanged.connect(lambda _i, cb=cb_s: self._sinif_degisti(cb))
         self.table.setCellWidget(r, C_SINIF, cb_s)
-        self.table.setCellWidget(r, C_KALINLIK, cb_t)
+        self._kalinlik_hucresi(r, kalem)
+
+    # ── kaplama kalınlığı (mm) ───────────────────────────────────
+    # Hücre, ISO 21809-1 Tablo 2 sınıf 1 (en düşük) değerini kendisi gösterir ("oto"); müşteri
+    # daha yüksek isterse üzerine yazılır. Üzerine yazılmamış hücre çap / et / sınıf değişince
+    # yeniden hesaplanır (kullanıcı kararı 2026-11-11).
+    def _oto_kalinlik(self, r):
+        """Tablo 2 sınıf 1 değeri (metin); D / t henüz okunamıyorsa boş."""
+        sinif = self.table.cellWidget(r, C_SINIF).currentData()
+        try:
+            p = boru_pm(self._sayi(r, C_D, "D"), self._sayi(r, C_T, "t"))
+            return format(KAPL.min_kalinlik(sinif, 1, p).deger, ".15g")
+        except HATALAR:
+            return ""
+
+    def _kalinlik_yaz(self, r, metin, oto, duzenlenir=True):
+        it = QTableWidgetItem(metin)
+        it.setData(Qt.ItemDataRole.UserRole, oto)
+        if not duzenlenir:
+            it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
+        onceki, self._oto_yaziyor = self._oto_yaziyor, True
+        try:
+            self.table.setItem(r, C_KALINLIK, it)
+        finally:
+            self._oto_yaziyor = onceki
+
+    def _kalinlik_hucresi(self, r, kalem):
+        if self.table.cellWidget(r, C_SINIF).currentData() == YOK:
+            self._kalinlik_yaz(r, YOK, False, duzenlenir=False)
+            return
+        oto = self._oto_kalinlik(r)
+        if kalem is None:
+            self._kalinlik_yaz(r, oto, True)
+            return
+        if kalem.kaplama_kalinligi is not None:
+            metin = format(kalem.kaplama_kalinligi, ".15g")
+        else:   # eski kayıt: kalınlık sınıfının Tablo 2 değeri mm'ye çevrilir
+            metin = format(KAPL.toplam_kalinlik(kalem, boru_pm(kalem.D, kalem.t))[0], ".15g")
+        self._kalinlik_yaz(r, metin, metin == oto)
+
+    def _oto_guncelle(self, r):
+        it = self.table.item(r, C_KALINLIK)
+        if (it is not None and it.data(Qt.ItemDataRole.UserRole)
+                and self.table.cellWidget(r, C_SINIF).currentData() != YOK):
+            self._kalinlik_yaz(r, self._oto_kalinlik(r), True)
+
+    def _sinif_degisti(self, cb):
+        r = self._satir_bul(cb, C_SINIF)
+        if r >= 0:
+            self._oto_guncelle(r)
+
+    def _hucre_degisti(self, it):
+        r = it.row()
+        if self._oto_yaziyor or self.table.cellWidget(r, C_SINIF) is None:
+            return
+        if it.column() in (C_D, C_T):
+            self._oto_guncelle(r)
+        elif it.column() == C_KALINLIK and self.table.cellWidget(r, C_SINIF).currentData() != YOK:
+            metin = it.text().strip()
+            if not metin:               # silindi: yeniden standart değer
+                self._kalinlik_yaz(r, self._oto_kalinlik(r), True)
+                return
+            self._oto_yaziyor = True
+            try:
+                it.setData(Qt.ItemDataRole.UserRole, metin == self._oto_kalinlik(r))
+            finally:
+                self._oto_yaziyor = False
 
     def satir_sil(self):
         rows = sorted({i.row() for i in self.table.selectedIndexes()}, reverse=True)
@@ -478,6 +648,7 @@ class ITPPage(QWidget):
             return
         for alan, ed in self.alanlar.items():
             ed.setText(str(getattr(baslik, alan)))
+        musteri_notu = self._ornek_musterisi()    # V-M-6: müşteri = ayardaki firma adı
         self.cmb_sablon.setCurrentIndex(self.cmb_sablon.findData(sablon))
         self.table.setRowCount(0)
         try:
@@ -486,6 +657,50 @@ class ITPPage(QWidget):
         except ValueError as e:   # örnekteki değer combo listesinde yok: sessiz düşme
             self._mesaj("hata", _("Örnek sipariş"), _("Örnek sipariş yüklenemedi: {e}").format(e=e))
         self._gecersiz_kil()
+        if musteri_notu:
+            self._durum_yaz(musteri_notu)
+        elif self._musteriler is not None and self.musteri_id is None:
+            self._durum_yaz(_("Müşteri seçin."))
+
+    def _ornek_musterisi(self):
+        """Örnek siparişin müşterisi AYARDAKİ FİRMA ADI olur (V-M-6; kodda sabit ad yok). Kayıt
+        kipinde müşteri listeden seçilmek zorundadır: ayardaki firma adıyla (kesin anahtar) aktif kart
+        varsa seçilir; yoksa «Örnek için kart açılsın mı?» diye sorulur (Hayır / vazgeçme: müşteri
+        boş). Ayarda firma adı yoksa müşteri boş kalır. Döner: durum satırına yazılacak açıklama
+        (müşteri boş kaldıysa) ya da None."""
+        ad = self._firma().ad.strip()
+        alan = self.alanlar["musteri"]
+        if self._musteriler is None:        # bağımsız kullanım: serbest metin alanı
+            alan.setText(ad)
+            return None if ad else _("Firma adı ayarlarda tanımlı değil. Müşteriyi yazın.")
+        self._musteri_ata(None)
+        if not ad:
+            return _("Firma adı ayarlarda tanımlı değil. Müşteri seçin.")
+        hedef = musteri_kural.anahtar(ad)
+        kart = next(((i, k) for i, k in self._musteriler().items()
+                     if musteri_kural.anahtar(k["ad"]) == hedef), None)
+        if kart is not None:
+            if kart[1].get("durum") == musteri_kural.AKTIF:
+                self._musteri_ata(kart[0])
+                return None
+            if (self._musteri_aktiflestir is not None
+                    and musteri_kural.aktiflestirme_sorulur(kart[1], self.rol)):
+                anahtar = self._musteri_anahtar(kart[0]) if self._musteri_anahtar else None
+                if (self._mesaj("soru", _("Örnek sipariş"), musteri_kural.aktiflestirme_sorusu(kart[1]))
+                        and (self._musteri_aktiflestir(kart[0]) if anahtar is None
+                             else self._musteri_aktiflestir(kart[0], anahtar))):
+                    self._musteri_ata(kart[0])      # V-M-20 / V-M-17: Evet → aktifleşti ve seçildi
+                    return None
+            return _("Müşteri '{ad}' pasif; önce müşteri listesinden etkinleştirin. "
+                     "Müşteri seçin.").format(ad=kart[1]["ad"])
+        if self._musteri_ekle is not None and self._mesaj("soru", _("Örnek sipariş"), _(
+                "Firma adınız ('{ad}') müşteri listesinde yok. Örnek için kart açılsın mı?").format(ad=ad)):
+            kid = self._musteri_ekle(ad)
+            if kid is not None:
+                self._musteri_ata(kid)
+                return None
+        return _("Müşteri boş: firma adınız ('{ad}') müşteri listesinde yok. "
+                 "Müşteri seçin.").format(ad=ad)
 
     # ── kayıt kipi (Plan 5a) ─────────────────────────────────────
     def _dugmeleri_ayarla(self):
@@ -503,6 +718,13 @@ class ITPPage(QWidget):
         self.btn_sartname.setEnabled(yaz)                      # kilitli / okuyucu (V-5c2-10)
         for ed in self.alanlar.values():
             ed.setReadOnly(not yaz)
+        musterili = self._musteriler is not None
+        self.btn_musteri.setVisible(musterili)
+        self.btn_musteri.setEnabled(yaz)
+        self.btn_belge_adi.setVisible(musterili and yaz)
+        self._belge_adi_dugmesi()
+        if musterili:
+            self.alanlar["musteri"].setReadOnly(True)    # yalnız «Seç…» ile değişir (id + ad birlikte)
         self.cmb_sablon.setEnabled(yaz)
         self.table.setEditTriggers(QTableWidget.EditTrigger.AllEditTriggers if yaz
                                    else QTableWidget.EditTrigger.NoEditTriggers)
@@ -521,12 +743,20 @@ class ITPPage(QWidget):
         """veri None: yeni boş form. Taslak güncel kodla oluşturulur; kilitli kayıt görüntüden.
         olustur=False: taslakta oluşturma atlanır (tema geçişinde doküman durumdan gelir; 5c-2
         doğrulama O-2: kaydedilmemiş cevaplar yeniden sorulmasın)."""
+        if veri is not None:                 # bozuk bağlantı: ekran değişmeden anlaşılır hata (C)
+            itp_kayit.musteri_baglantisi_kontrol(veri)
         self._yukleniyor = True
+        ad_tazelendi = False
         try:
             self._kilitli_kayit = veri is not None and itp_kayit.kilitli(veri)
+            self.musteri_id = None if veri is None else veri.get("musteri_id")
+            ozel = None if veri is None else veri.get(itp_kayit.OZEL_AD)
+            self.musteri_ozel_ad = ozel if isinstance(ozel, str) and ozel else None
             self.table.setRowCount(0)
-            self.secim = [] if veri is None else list(veri.get("sartnameler", []))
-            self.siparis_ozel = [] if veri is None else list(veri["siparis_ozel"])
+            # derin kopya: veri db.get_itp() belleğidir; iptal edilen oluşturma ona sızmasın
+            # (Antigravity 5d1-VK BULGU-02)
+            self.secim = [] if veri is None else copy.deepcopy(veri.get("sartnameler", []))
+            self.siparis_ozel = [] if veri is None else copy.deepcopy(veri["siparis_ozel"])
             self._ozeti_guncelle()
             if veri is None:
                 for ad, ed in self.alanlar.items():
@@ -539,6 +769,13 @@ class ITPPage(QWidget):
                 sablon, baslik, kalemler, onek = itp_kayit.girdiler(veri)
                 for ad, ed in self.alanlar.items():
                     ed.setText(str(getattr(baslik, ad)))
+                if self._kilitli_kayit:   # V-M-14: güncel kart adı + "(belgede: eski)"; belge değişmez
+                    self.alanlar["musteri"].setText(itp_kayit.musteri_metni(veri, self._musteri_kartlari()))
+                kart = self._musteri_kartlari().get(self.musteri_id)
+                if kart is not None and not self._kilitli_kayit:   # 3.4: taslakta ad listeden tazelenir
+                    # V-M-31: özel belge adı tazelenmez (ezilmez); özel değilse kartın adı
+                    ad_tazelendi = itp_kayit.belge_adi(veri, kart) != baslik.musteri
+                    self.alanlar["musteri"].setText(self._musteri_gosterimi())
                 self.cmb_sablon.setCurrentIndex(self.cmb_sablon.findData(sablon))
                 self.onek_duzelt = onek
                 for k in kalemler:
@@ -546,14 +783,16 @@ class ITPPage(QWidget):
                 self.lbl_kayit.setText(_("{d}  Rev.{d2}  ·  {d3}").format(d=veri['no'], d2=veri['rev'], d3=itp_kayit.durum_metni(veri)))
         finally:
             self._yukleniyor = False
+        self._dugmeleri_ayarla()     # önce: salt_okunur güncel olsun (D-4 uyarısı onu okur)
         self._gecersiz_kil()
-        self._dugmeleri_ayarla()
-        self.degisti = False
+        self.degisti = ad_tazelendi      # kaydedilince belge kopyası da güncel adı alır
         if veri is not None:
             if self._kilitli_kayit:
                 self.dokuman = itp_kayit.dokuman_uret(veri, self._firma().ad)
                 self._onizle(self.dokuman)
                 self.btn_excel.setEnabled(True)
+            elif olustur and self._musteriler is not None and self.musteri_id is None:
+                self._durum_yaz(_("Müşteri seçin."))   # V-M-5: eski müşterisiz kayıt açılır
             elif olustur:
                 self.olustur()   # numara düzeltmesi burada onaylanırsa degisti olur
 
@@ -592,22 +831,27 @@ class ITPPage(QWidget):
                 raise ValueError(_("Satır {d}: kalem no tam sayı olmalı ('{no_metni}')").format(d=r + 1, no_metni=no_metni)) \
                     from None
             sinif = self.table.cellWidget(r, C_SINIF).currentData()
-            kalinlik = self.table.cellWidget(r, C_KALINLIK).currentData()
+            D, t = self._sayi(r, C_D, "D"), self._sayi(r, C_T, "t")
+            kalinlik = (None if sinif == YOK
+                        else self._sayi(r, C_KALINLIK, _("kaplama kalınlığı")))
             kalemler.append(Kalem(
                 no=no,
                 psl=self.table.cellWidget(r, C_PSL).currentData(),
                 grade=self.table.cellWidget(r, C_KALITE).currentData(),
-                D=self._sayi(r, C_D, "D"), t=self._sayi(r, C_T, "t"),
+                D=D, t=t,
                 boy_m=self._sayi(r, C_BOY, "boy"), miktar_m=self._sayi(r, C_MIKTAR, "miktar"),
                 amac=self.table.cellWidget(r, C_AMAC).currentData(),
                 dis_kaplama=self.table.cellWidget(r, C_KAPLAMA).currentData(),
                 ic_kaplama=self.table.cellWidget(r, C_IC_KAPLAMA).currentData(),
                 kaplama_sinifi=None if sinif == YOK else sinif,
-                kalinlik_sinifi=None if kalinlik == YOK else int(kalinlik)))
+                kaplama_kalinligi=kalinlik))
         return kalemler
 
     def baslik_oku(self):
-        return Baslik(**{ad: ed.text().strip() for ad, ed in self.alanlar.items()})
+        b = {ad: ed.text().strip() for ad, ed in self.alanlar.items()}
+        if self._musteriler is not None:   # alan gösterimdir ("kart (belgede: …)"); belgeye belge adı
+            b["musteri"] = self._belge_adi()
+        return Baslik(**b)
 
     # ── durum (tema değişiminde yeniden kurulan sayfaya taşıma; BULGU-05 / V-4-3) ──
     def durum(self):
@@ -623,9 +867,12 @@ class ITPPage(QWidget):
         return {"baslik": {ad: ed.text() for ad, ed in self.alanlar.items()},
                 "sablon": self.cmb_sablon.currentData(), "satirlar": satirlar,
                 "dokuman": self.dokuman, "onek_duzelt": self.onek_duzelt,
-                "secim": list(self.secim), "siparis_ozel": list(self.siparis_ozel)}
+                "secim": list(self.secim), "siparis_ozel": list(self.siparis_ozel),
+                "musteri_id": self.musteri_id, "musteri_ozel_ad": self.musteri_ozel_ad}
 
     def durumu_yukle(self, d):
+        self.musteri_id = d.get("musteri_id")
+        self.musteri_ozel_ad = d.get("musteri_ozel_ad")
         self.secim = list(d.get("secim", []))
         self.siparis_ozel = list(d.get("siparis_ozel", []))
         self._ozeti_guncelle()
@@ -637,20 +884,42 @@ class ITPPage(QWidget):
             self.satir_ekle()
             r = self.table.rowCount() - 1
             # PSL kalite listesini, dış kaplama sınıf combolarını yeniden kurar: önce onlar
-            for c in (C_PSL, C_KALITE, C_AMAC, C_KAPLAMA, C_SINIF, C_KALINLIK, C_IC_KAPLAMA):
+            for c in (C_PSL, C_KALITE, C_AMAC, C_KAPLAMA, C_SINIF, C_IC_KAPLAMA):
                 cb = self.table.cellWidget(r, c)
                 if (i := cb.findData(degerler[c])) >= 0:
                     cb.setCurrentIndex(i)
             for c in (C_NO, C_D, C_T, C_BOY, C_MIKTAR):
                 self.table.item(r, c).setText(degerler[c])
+            if self.table.cellWidget(r, C_SINIF).currentData() != YOK:
+                self.table.item(r, C_KALINLIK).setText(str(degerler[C_KALINLIK]))
         self._sutun_genislikleri()
         if d["dokuman"] is not None:   # girdiler aynı: oluşturulmuş doküman geçerli kalır
             self._onizle(d["dokuman"])
             self.dokuman = d["dokuman"]
             self.btn_excel.setEnabled(True)
         self.onek_duzelt = d.get("onek_duzelt", False)
+        if self._musteriler is not None:   # B-O1: tema/dil geçişinde düğme ve alan notu güncel dile/duruma döner
+            self._yukleniyor = True        # alan metni değişse de belge/degisti bayrağı bozulmaz
+            try:
+                self._musteri_ata(self.musteri_id, self.musteri_ozel_ad)
+            finally:
+                self._yukleniyor = False
 
     # ── oluştur / önizleme ───────────────────────────────────────
+    def _pasif_uyari(self):
+        """D-4 (2026-11-20): kayıt düzenlenebilir ama müşterisi pasifse durum satırı uyarır
+        (başka aktif müşteriye geçirilip kaydedilebilir; D-3)."""
+        if self._musteriler is None or self._kilitli_kayit or self.salt_okunur:
+            return ""
+        kart = self._musteri_kartlari().get(self.musteri_id)
+        if kart is None or kart.get("durum") != "pasif":
+            return ""
+        return _("Müşteri pasif; kaydetmek için aktif bir müşteri seçin.")
+
+    def _durum_yaz(self, metin):
+        uyari = self._pasif_uyari()
+        self.lbl_durum.setText(f"{uyari}\n{metin}" if uyari and metin else uyari or metin)
+
     def _gecersiz_kil(self, *__):
         if self._yukleniyor:
             return
@@ -659,22 +928,30 @@ class ITPPage(QWidget):
         self.btn_excel.setEnabled(False)
         self.tree.clear()
         self._duzelt_durumu()
-        self.lbl_durum.setText(_("Girdileri doldurup «Oluştur»a basın."))
+        self._durum_yaz(_("Girdileri doldurup «Oluştur»a basın."))
 
     def olustur(self):
         # başarısız / vazgeçilen oluşturma hiçbir şeyi değiştirmez (Antigravity 5c-2 BULGU-04)
         yedek = (copy.deepcopy(self.siparis_ozel), self.degisti, self.onek_duzelt)
         try:
+            if self._musteriler is not None and self.musteri_id is None:
+                raise ValueError(_("Müşteri seçilmedi. Önce müşteri listesine ekleyin, sonra seçin."))
             girdi = (self.cmb_sablon.currentData(), self.baslik_oku(), self.kalemleri_oku())
+            # V-M-31: KURUM_AŞ kuralı kart adına bakar (belge adı serbest); kart yoksa belge adı
+            ad = itp_kayit.iki_ondalik_adi({"musteri_id": self.musteri_id,
+                                            "baslik": {"musteri": girdi[1].musteri}},
+                                           self._musteriler and self._musteri_kartlari())
+            ortam = dict(firma=self._firma().ad, basinc_iki_ondalik=basinc_iki_ondalik(
+                self.secim, self._kayitlar(), ad))
             try:
-                dokuman = olustur(*girdi, onek_duzelt=self.onek_duzelt, firma=self._firma().ad)
+                dokuman = self._olustur_cevapli(girdi, onek_duzelt=self.onek_duzelt, **ortam)
             except NumaraOnekiHatasi as e:   # V-5: uyar, düzeltmeyi kullanıcı onaylasın
                 soru = (_("Şablonda satır numarası bulunduğu bölüme uymuyor:\n\n")
                         + "\n".join(e.sorunlar)
                         + _("\n\nNumaralar bulundukları bölüme göre düzeltilsin mi?"))
                 if self.salt_okunur or not self._mesaj("soru", _("Numara uyumsuzluğu"), soru):
                     raise                    # Okuyucuya soru sorulmaz (BULGU-01)
-                dokuman = olustur(*girdi, onek_duzelt=True, firma=self._firma().ad)
+                dokuman = self._olustur_cevapli(girdi, onek_duzelt=True, **ortam)
                 self.onek_duzelt = True
                 self.degisti = True   # onay kayda geçmeli (kaydedilmemiş değişiklik)
             dokuman = self._sartname_uygula(dokuman)
@@ -684,13 +961,184 @@ class ITPPage(QWidget):
             self.btn_excel.setEnabled(False)
             self.tree.clear()
             self._duzelt_durumu()
-            self.lbl_durum.setText(_("Hata: {e}").format(e=e))
+            self._durum_yaz(_("Hata: {e}").format(e=e))
             self._mesaj("hata", _("Oluşturulamadı"), str(e))
             return None
         self._onizle(dokuman)
         self.dokuman = dokuman
         self.btn_excel.setEnabled(True)
+        dusuk = [_("Kalem {no}: {mm} mm (standart en az {alt} mm)").format(
+                     no=k.no, mm=sayi(k.kaplama_kalinligi, dil.etkin(), 4),
+                     alt=sayi(alt, dil.etkin(), 4))
+                 for k, s in zip(dokuman.kalemler, dokuman.sonuclar)
+                 if (alt := KAPL.sinif1_alti(k, s.pm)) is not None]
+        if dusuk:   # engellenmez, uyarılır (kullanıcı kararı 2026-11-11)
+            self._mesaj("bilgi", _("Kaplama kalınlığı standardın altında"),
+                        _("Girilen kaplama kalınlığı ISO 21809-1 Tablo 2 sınıf 1 (en düşük) "
+                          "değerinin altında:\n\n{d}\n\nDoküman girilen değerle oluşturuldu.")
+                        .format(d="\n".join(dusuk)))
         return dokuman
+
+    def _olustur_cevapli(self, girdi, **ortam):
+        """olustur + mandrel sorusu (V-K-2b): cevap siparis_ozel'e yazılır, yeniden denenir.
+        Okuyucuya sorulmaz (cevap kayıtlıysa belge gelir)."""
+        sorulan = set()
+        while True:
+            try:
+                return olustur(*girdi, mandrel_kararlari=mandrel_kararlari(self.siparis_ozel),
+                               **ortam)
+            except MandrelSorusu as soru:
+                anahtar = mandrel_anahtari(soru.D, soru.t, soru.grade)
+                if self.salt_okunur:
+                    raise UygulamaHatasi(_("Cevaplanmamış mandrel sorusu var ({s}); düzenleme "
+                                           "yetkisi olan bir kullanıcı kaydı açıp «Oluştur»da "
+                                           "cevaplamalı.").format(s=soru)) from None
+                if anahtar in sorulan:      # cevap işlenmemiş: program hatası, sonsuz döngü olmasın
+                    raise UygulamaHatasi(_("Aynı soru cevaplandıktan sonra yeniden geldi ({s}); "
+                                           "işlem durduruldu. Bu bir program hatasıdır, lütfen "
+                                           "bildirin.").format(s=soru)) from None
+                sorulan.add(anahtar)
+                cevap = self._mandrel_sor(soru)
+                if cevap is None:
+                    raise UygulamaHatasi(_("Mandrel sorusu cevaplanmadı; doküman "
+                                           "oluşturulmadı.")) from None
+                self.siparis_ozel = mandrel_karari_yaz(self.siparis_ozel, soru.D, soru.t,
+                                                       soru.grade, *cevap)
+                self.degisti = True
+
+    def _mandrel_sor(self, soru):
+        """Mandrel sorusu (V-K-2b): ("anlasma"|"hesap"|"deger", değer|None); vazgeçilirse None.
+        Elle değer hesaplananı aşamaz (API 5L 10.2.4.6.2 "shall not be larger than ...")."""
+        anlasma = _("«Anlaşmaya bağlı» yaz")
+        hesap = _("Hesaplanan değeri yaz ({agb} mm)").format(agb=sayi(soru.sinir, dil.etkin(), 4))
+        elle = _("Değeri elle gir (en çok {agb} mm)…").format(agb=sayi(soru.sinir, dil.etkin(), 4))
+        secim, ok = QInputDialog.getItem(self, _("Mandrel çapı"), str(soru),
+                                         [anlasma, hesap, elle], 0, False)
+        if not ok:
+            return None
+        if secim == anlasma:
+            return "anlasma", None
+        if secim == hesap:
+            return "hesap", None
+        deger, ok = QInputDialog.getInt(
+            self, _("Mandrel çapı"),
+            _("Mandrel çapı (mm; en çok {agb}, API 5L 10.2.4.6.2):").format(agb=sayi(soru.sinir, dil.etkin(), 4)),
+            min(soru.sinir, 2 ** 31 - 1), 1, min(soru.sinir, 2 ** 31 - 1))
+        return ("deger", deger) if ok else None
+
+    # ── müşteri (G4) ─────────────────────────────────────────────
+    def _musteri_kartlari(self):
+        return self._musteriler() if self._musteriler is not None else {}
+
+    def _belge_adi(self):
+        """V-M-31: belgeye giren müşteri adı: özel ad, yoksa kartın adı; kart yoksa alandaki metin
+        (müşterisiz eski kayıt) ya da boş."""
+        if self._musteriler is None:
+            return self.alanlar["musteri"].text().strip()
+        if self.musteri_ozel_ad:
+            return self.musteri_ozel_ad
+        kart = self._musteri_kartlari().get(self.musteri_id)
+        return kart["ad"] if kart is not None else self.alanlar["musteri"].text().strip()
+
+    def _musteri_gosterimi(self):
+        """Alanda görünen: kart adı; belge adı farklıysa "<kart> (belgede: <belge adı>)" (V-M-14)."""
+        kart = self._musteri_kartlari().get(self.musteri_id)
+        belge = self.musteri_ozel_ad or (kart["ad"] if kart is not None else "")
+        return itp_kayit.musteri_metni({"musteri_id": self.musteri_id, "baslik": {"musteri": belge}},
+                                       self._musteri_kartlari())
+
+    def _belge_adi_dugmesi(self):
+        self.btn_belge_adi.setEnabled(not self.salt_okunur and not self._kilitli_kayit
+                                      and self.musteri_id in self._musteri_kartlari())
+
+    def _musteri_ata(self, kid, ozel=None):
+        """Kimlik, özel belge adı ve (salt okunur) alan metni birlikte yazılır; kart yoksa alan
+        özel adı ya da boş gösterir."""
+        self.musteri_id = kid
+        self.musteri_ozel_ad = ozel or None
+        metin = self._musteri_gosterimi()
+        if self.alanlar["musteri"].text() != metin:
+            self.alanlar["musteri"].setText(metin)
+        self._belge_adi_dugmesi()
+
+    def _belge_adi_sor(self, varsayilan, kart_adi):
+        """"Belgede müşteri adı ne yazsın?" sorusu; cevap metni ya da vazgeçilirse None. Testler
+        değiştirir."""
+        metin, ok = QInputDialog.getText(
+            self, _("Belgedeki müşteri adı"),
+            _("Belgede müşteri adı ne yazsın?\n(Müşteri kartı: {ad}. Her kelime büyük harfle "
+              "başlatılır (kısaltmaları büyük harfle yazın, ör. KURUM_B). Yalnız büyük/küçük "
+              "harf farkı kart adı sayılır; farklı bir ad belgeye yazılır ve bu kayıtta ve "
+              "kopya / yeni revizyonlarında kalır.)").format(ad=kart_adi), text=varsayilan)
+        return metin if ok else None
+
+    def _belge_adi_al(self, varsayilan, kart_adi, degismeyen_yoksay=False):
+        """Soru + kural (`kayit.belge_adi_ayir`). Döner: (True, özel ad | None) ya da vazgeçilir /
+        boş cevapta (False, None); boş cevap hata kutusuyla söylenir. degismeyen_yoksay: cevap
+        varsayılanla birebir aynıysa vazgeçilmiş sayılır (hiçbir şey yapılmaz)."""
+        cevap = self._belge_adi_sor(varsayilan, kart_adi)
+        if cevap is None or (degismeyen_yoksay and cevap == varsayilan):
+            return False, None
+        try:
+            return True, itp_kayit.belge_adi_ayir(cevap, kart_adi)[1]
+        except itp_kayit.KayitHatasi as e:
+            self._mesaj("hata", _("Belgedeki müşteri adı"), str(e))
+            return False, None
+
+    def belge_adi_duzenle(self):
+        """«Belge adı…»: seçili müşterinin belgedeki adını değiştirir (V-M-31)."""
+        kart = self._musteri_kartlari().get(self.musteri_id)
+        if self._musteriler is None or self.salt_okunur or self._kilitli_kayit or kart is None:
+            return
+        tamam, ozel = self._belge_adi_al(self._belge_adi(), kart["ad"], degismeyen_yoksay=True)
+        if not tamam or ozel == self.musteri_ozel_ad:
+            return
+        self._musteri_ata(self.musteri_id, ozel)
+        self._gecersiz_kil()
+
+    def _musteri_sec(self, secili):
+        """Seçim penceresi; seçilen kimlik ya da vazgeçilirse None. Testler değiştirir."""
+        yonet = self._musteri_yonet if self._yazabilir() else None
+        d = MusteriSecDialog(self._musteriler, secili, self, yonet)
+        return d.sonuc() if d.exec() else None
+
+    def musteri_sec(self):
+        if self._musteriler is None or self.salt_okunur:
+            return
+        kid = self._musteri_sec(self.musteri_id)
+        kartlar = self._musteri_kartlari()
+        if kid is None or kid == self.musteri_id or kid not in kartlar:
+            return
+        tamam, ozel = self._belge_adi_al(kartlar[kid]["ad"], kartlar[kid]["ad"])   # V-M-31
+        if not tamam:
+            return
+        self._musteri_ata(kid, ozel)
+        self._gecersiz_kil()
+        self._varsayilan_oner(kartlar[kid])
+
+    def _varsayilan_oner(self, kart):
+        """Müşteri seçilince kartın varsayılan şartnameleri Evet/Hayır sorusuyla önerilir (4.4).
+        Seçim ve cevaplar yalnız Evet'te değişir; yürürlükte olmayan aile durum satırında bildirilir."""
+        kayitlar = self._kayitlar()
+        oneri, yok = musteri_kural.varsayilan_secim(kart, kayitlar)
+        if oneri and {s["id"] for s in oneri} != {s["id"] for s in self.secim}:
+            if self._mesaj("soru", _("Varsayılan şartname"), _(
+                    "{ad} müşterisinin varsayılan şartnameleri seçilsin mi?\n\n{liste}").format(
+                        ad=kart["ad"], liste=secim_ozeti(oneri, kayitlar))):
+                mevcut = {s["id"]: s["gruplar"] for s in self.secim}
+                secim = [{"id": s["id"], "gruplar": list(mevcut.get(s["id"], []))} for s in oneri]
+                try:
+                    secim_kontrol(secim, kayitlar)
+                except UygulamaHatasi as e:
+                    self._mesaj("hata", _("Şartnameler"), str(e))
+                else:
+                    self.siparis_ozel = ozel_temizle(self.siparis_ozel, secim, False)
+                    self.secim = secim
+                    self._ozeti_guncelle()
+                    self._gecersiz_kil()
+        if yok:
+            self._durum_yaz(_("Varsayılan şartname yürürlükte değil: {liste}").format(
+                liste="; ".join(f"{y['kurum']} {y['ad']}" for y in yok)))
 
     # ── şartnameler (Plan 5c-2) ──────────────────────────────────
     def _kayitlar(self):
@@ -767,18 +1215,28 @@ class ITPPage(QWidget):
             except (CakismaSorusu, CeviriSorusu) as e:
                 raise UygulamaHatasi(_("Cevaplanmamış şartname sorusu var ({s}); kaydı açıp "
                                        "«Oluştur»da cevaplayın.").format(s=e)) from None
-        for __ in range(SORU_SINIRI + 1):
+        sorulan = set()       # V-5c2-6: sayı sınırı yok; yalnız cevaplanmış soru tekrar gelirse durur
+        while True:
             try:
                 return uygula(dokuman, self.secim, kayitlar, self.siparis_ozel)
-            except CakismaSorusu as e:
-                soru, cevap = e, self._cakisma_sor(e)
+            except (CakismaSorusu, CeviriSorusu) as e:
+                soru = e
+            anahtar = (type(soru).__name__, soru.kontrol, soru.sutun,
+                       str(getattr(soru, "madde", None)), str(getattr(soru, "hedef", None)))
+            if anahtar in sorulan:          # cevap işlenmemiş: program hatası, sonsuz döngü olmasın
+                raise UygulamaHatasi(_("Aynı soru cevaplandıktan sonra yeniden geldi ({s}); "
+                                       "işlem durduruldu. Bu bir program hatasıdır, lütfen "
+                                       "bildirin.").format(s=soru))
+            sorulan.add(anahtar)
+            if isinstance(soru, CakismaSorusu):
+                cevap = self._cakisma_sor(soru)
                 if cevap is None:
-                    raise UygulamaHatasi(_("Çakışma cevaplanmadı; doküman oluşturulmadı.")) from None
+                    raise UygulamaHatasi(_("Çakışma cevaplanmadı; doküman oluşturulmadı."))
                 madde = None
-            except CeviriSorusu as e:
-                soru, cevap = e, self._ceviri_sor(e)
+            else:
+                cevap = self._ceviri_sor(soru)
                 if cevap is None:
-                    raise UygulamaHatasi(_("Çeviri girilmedi; doküman oluşturulmadı.")) from None
+                    raise UygulamaHatasi(_("Çeviri girilmedi; doküman oluşturulmadı."))
                 madde = soru.madde
             self.degisti = True
             if madde == [None, ""]:          # sipariş kararının eksik dili: karara yazılır (O-1)
@@ -803,7 +1261,8 @@ class ITPPage(QWidget):
             self.siparis_ozel.append({"kontrol": soru.kontrol, "sutun": soru.sutun,
                                       "metin": {dokuman.dil: cevap, diger: ""},
                                       "kaynak": "siparis", "madde": madde})
-        raise UygulamaHatasi(_("Çok fazla soru ({n}); işlem durduruldu.").format(n=SORU_SINIRI))
+            if madde is None and getattr(soru, "tasinan", ()):      # doğrulama O-2b
+                self.siparis_ozel[-1]["tasinan"] = list(soru.tasinan)
 
     def _onizle(self, d):
         self.tree.clear()
@@ -837,7 +1296,7 @@ class ITPPage(QWidget):
                     si.addChild(self._parca_ogesi(p))
             bi.setExpanded(True)
         elle = d.elle_girilecekler()
-        self.lbl_durum.setText(
+        self._durum_yaz(
             _("{format} / {sablon}: {d} kalem, {d2} bölüm, {n_satir} satır").format(format=d.format, sablon=d.sablon, d=len(d.kalemler), d2=len(d.bolumler), n_satir=n_satir) + (_(", {d} ELLE GİRİLECEK alan").format(d=len(elle)) if elle else "")
             + (_(", {n} not").format(n=len(d.notlar)) if d.notlar else ""))
 
@@ -924,10 +1383,26 @@ class ITPPage(QWidget):
         if self.olustur() is None:                    # Antigravity 5c-3 BULGU-04
             self.siparis_ozel, self.degisti = yedek
 
+    def _musteri_hazir_mi(self):
+        """Aktarım kayda `son_aktarim` yazar; müşteri kuralı (itp_kayit.musteri_kontrol, Qt'siz) dosya
+        yazılmadan ÖNCE sınanır; geçmezse tek hata gösterilir (O-1 / V-M-21)."""
+        form = {"musteri_id": self.musteri_id, "baslik": {"musteri": self._belge_adi()}}
+        if self.musteri_ozel_ad:
+            form[itp_kayit.OZEL_AD] = self.musteri_ozel_ad
+        try:
+            itp_kayit.musteri_kontrol(form, self._musteri_kartlari())
+        except itp_kayit.KayitHatasi as e:
+            self._mesaj("hata", _("Excel'e aktarılamadı"), str(e))
+            return False
+        return True
+
     # ── Excel ────────────────────────────────────────────────────
     def excel_aktar(self):
         if not self._yazabilir():                       # K15: Okuyucu yalnız görüntüler
             return None
+        if (self._musteriler is not None and self.on_aktarim is not None
+                and not self._kilitli_kayit and not self._musteri_hazir_mi()):
+            return None                                 # O-1 / V-M-21: dosya hiç yazılmaz
         if self.on_kaydet is not None and not self._kilitli_kayit:
             if self.dokuman is None and self.olustur() is None:
                 return None
@@ -936,7 +1411,10 @@ class ITPPage(QWidget):
         if self.dokuman is None:
             self._mesaj("hata", _("Excel'e aktar"), _("Önce «Oluştur» ile doküman oluşturun."))
             return None
-        ad = (self.dokuman.baslik.dokuman_no or self.dokuman.format).replace("/", "-")
+        # Windows dosya adında geçersiz karakterler (\ / : * ? " < > |) tireye çevrilir
+        # kontrol karakterleri (\x00-\x1f) de tireye; uzun ad kırpılır (Antigravity 5d1-VK BULGU-08)
+        ad = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "-",
+                    self.dokuman.baslik.dokuman_no or self.dokuman.format)[:80]
         yol, __ = QFileDialog.getSaveFileName(self, _("Excel'e aktar"), _("{ad}.xlsx").format(ad=ad),
                                              _("Excel Dosyaları (*.xlsx)"))
         if not yol:

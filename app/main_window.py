@@ -11,7 +11,8 @@ hover ile genişleyen menü animasyonu kaldırıldı — her biri tüm pencereni
 
 from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
-    QFrame, QLabel, QButtonGroup, QSizeGrip, QStackedWidget, QMessageBox, QApplication, QDialog
+    QFrame, QLabel, QButtonGroup, QSizeGrip, QStackedWidget, QMessageBox, QApplication, QDialog,
+    QDialogButtonBox, QPlainTextEdit
 )
 from PyQt6.QtCore import QEvent, Qt, QTimer, QPoint, QSettings
 from PyQt6.QtGui import QGuiApplication, QKeySequence, QShortcut
@@ -196,10 +197,40 @@ class Sidebar(QFrame):
         layout.addStretch()
 
 
+class GocOzetiDialog(QDialog):
+    """Müşteri göçü (şema 8) özeti: açılışta bir kez (V-M-10). Sayı metninin altında eşleşme listesi
+    ("eski ad  →  kart adı  (n ITP kaydı)"); uzun liste sabit yükseklikli kaydırılabilir alandadır,
+    kutu ekrana taşmaz. eslesme boşsa liste alanı yoktur (liste None)."""
+
+    def __init__(self, baslik, metin, eslesme, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(baslik)
+        self.setMinimumWidth(560)
+        L = QVBoxLayout(self)
+        self.lbl_metin = QLabel(metin)
+        self.lbl_metin.setWordWrap(True)
+        L.addWidget(self.lbl_metin)
+        self.liste = None
+        if eslesme:
+            L.addWidget(QLabel(_("Eşleşme listesi (eski ad → müşteri kartı):")))
+            self.liste = QPlainTextEdit("\n".join(
+                _("{eski}  →  {kart}  ({n} ITP kaydı)").format(eski=e["eski"], kart=e["kart"],
+                                                                 n=e["kayit"]) for e in eslesme))
+            self.liste.setReadOnly(True)
+            self.liste.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+            self.liste.setMinimumHeight(100)
+            self.liste.setMaximumHeight(260)   # fazlası kaydırılır; kutu taşmaz
+            L.addWidget(self.liste)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
+        bb.accepted.connect(self.accept)
+        L.addWidget(bb)
+
+
 class MainWindow(QMainWindow):
     def __init__(self, db=None):
         super().__init__()
         self.db = db or Database()
+        self._goc_ozeti_planli = False   # müşteri göçü özeti açılışta bir kez gösterilir
         self._zorla_kapat = False   # kilit iptali: kaydedilmemiş ITP sorulmaz, kaydedilmez
         k = self.db.kullanici
         self.yonetici = k is not None and k.rol == kimlik.YONETICI
@@ -263,6 +294,31 @@ class MainWindow(QMainWindow):
             # pencere kapanmadan çıkılırsa da (QApplication.exit) süzgeç kalmasın
             QApplication.instance().aboutToQuit.connect(self._suzgeci_kaldir)
             self.bos_kilit_zamanlayici.start()
+
+    def showEvent(self, olay):
+        super().showEvent(olay)
+        if not self._goc_ozeti_planli:
+            self._goc_ozeti_planli = True
+            QTimer.singleShot(0, self.goc_ozeti_goster)   # pencere çizildikten sonra
+
+    def goc_ozeti_goster(self):
+        """Şema 8 göçü bu açılışta çalıştıysa sonucu bir kez bildirir (sessiz olmasın)."""
+        ozet = self.db.musteri_goc_ozeti
+        if not isinstance(ozet, dict):
+            return
+        self.db.musteri_goc_ozeti = None
+        metin = _("Eski ITP kayıtlarındaki müşteri adlarından {musteri} müşteri kartı açıldı; "
+                  "{baglanan} ITP kaydı bu kartlara bağlandı.").format(
+                      musteri=ozet["musteri"], baglanan=ozet["baglanan"])
+        metin += "\n\n" + _("Adlar farklı yazılmışsa ayrı kart olur. Düzeltmek için ITP listesindeki "
+                             "«Müşteriler…» penceresini kullanın; adı düzeltilen müşterinin taslakları yeni "
+                             "adı alır, fazla kartı pasife alın ya da silin.")
+        if ozet["bos"]:
+            metin += "\n\n" + _("Müşteri adı boş {bos} ITP kaydı var: bu kayıtlarda ilk kaydetmede "
+                                 "müşteri seçilmelidir.").format(bos=ozet["bos"])
+        if ozet["okunamayan"]:
+            metin += "\n\n" + _("Okunamayan {n} ITP kaydı atlandı.").format(n=ozet["okunamayan"])
+        GocOzetiDialog(_("Müşteri listesi"), metin, ozet.get("eslesme", []), self).exec()
 
     _HAREKET = (QEvent.Type.MouseMove, QEvent.Type.MouseButtonPress, QEvent.Type.KeyPress,
                 QEvent.Type.Wheel)

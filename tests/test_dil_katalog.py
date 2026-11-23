@@ -98,6 +98,8 @@ def pencere(tmp_path, monkeypatch):
                 "lastVer": "", "status": "manuel", "lastCheck": ""})
     db.add_cert({"no": "C-1", "ad": "ISO 9001", "org": "BODY", "bitis": "2020-01-01"})
     db.add_cert({"no": "C-2", "ad": "ISO 14001", "org": "BODY", "bitis": ""})
+    from app import musteri as musteri_kural
+    db.add_musteri(musteri_kural.kayit_kur("EXAMPLE CUSTOMER LTD."))   # müşteri yoksa ITP açılmaz (G4)
     from app.main_window import MainWindow
     w = MainWindow(db=db)
     w.oto_kontrol_zamanlayici.stop(); w.daily_timer.stop(); w.dis_degisiklik_zamanlayici.stop()
@@ -155,6 +157,10 @@ def test_ingilizce_kipte_turkce_metin_kalmaz(pencere):
     sorunlar["kenar/başlık"] = _sorunlu(_metinler(w.sidebar) + _metinler(w.title_bar)
                                         + [w.windowTitle()])
     w.itp_page.yeni()
+    def _mesaj_yama(tur, *a, **k):      # yalnız V-M-6 "kart açılsın mı?" sorusu: Hayır; hata mesajı testi düşürür
+        assert tur != "hata", a
+        return False
+    w.itp_page.editor._mesaj = _mesaj_yama
     w.itp_page.editor.ornek_yukle("kurum_c")
     QApplication.processEvents()
     editor = [m for m in _metinler(w.itp_page.editor)]

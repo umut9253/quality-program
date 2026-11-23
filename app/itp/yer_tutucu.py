@@ -12,12 +12,13 @@ import re
 from app.itp import hesap as H
 from app.itp import kaplama as KAPL
 from app.itp.aralik import tek_satir
-from app.itp.dokuman import Denetim, KalemTablosu, Metin, Satir
-from app.itp.hesap import excel_round
+from app.itp.dokuman import Denetim, KalemTablosu, Metin, Not, Satir
+from app.itp.hesap import basinc_yuvarla, excel_round
+from app.itp.karar import mandrel_anahtari
 from app.itp.kontrol import kaplama_kontrolu
 from app.itp.veri import api5l_47 as API
 from app.itp.veri import iso21809 as KAP
-from app.dil import _
+from app.dil import N_, _, etkin as _arayuz_dili
 
 
 class SablonHatasi(Exception):
@@ -31,7 +32,11 @@ MAKS = {"en": "max.", "tr": "maks."}
 _ATIF_EN = (("şirket uygulaması", "company practice"), ("dipnot", "footnote"))
 
 YER_TUTUCULAR = {}   # ad -> f(kalem, sonuc, dil) -> str
-BLOKLAR = {}         # ad -> f(kalemler, sonuclar, dil) -> KalemTablosu
+BLOKLAR = {}         # ad -> f(kalemler, sonuclar, dil, **ek) -> KalemTablosu
+# Belge düzeyi ortamdan (olustur._Ortam alan adı) bloğa geçen ek kwargs; listede olmayan blok
+# yalnız (kalemler, sonuclar, dil) alır.
+BLOK_EK = {"test_basinci": ("basinc_iki_ondalik",),
+           "mandrel": ("mandrel_kararlari", "notlar")}
 URETECLER = {}       # ad -> f(bolum, kalemler, sonuclar, dil) -> tuple[Satir]
 
 
@@ -188,13 +193,13 @@ def _tablo(basliklar, dil, satirlar):
 
 
 def _sabit(x, dil, basamak=2):
-    """Sabit ondalık + binlik ayırıcı: EN 21,216.00 / TR 21.216,00 (KURUM_A KP "650,00")."""
+    """Sabit ondalık + binlik ayırıcı: EN 21,216.00 / TR 21.216,00 (KURUM_AŞ KP "650,00")."""
     s = f"{excel_round(x, basamak):,.{basamak}f}"
     return s.translate(str.maketrans(",.", ".,")) if dil == "tr" else s
 
 
 def _ebat(kalemler, sonuclar, dil):
-    """Kalem listesi, KURUM_A KP biçimi (kullanıcı 2026-11-03): uzunluk = sipariş miktarı,
+    """Kalem listesi, KURUM_AŞ KP biçimi (kullanıcı 2026-11-03): uzunluk = sipariş miktarı,
     et ve uzunluk iki ondalık, kaplama büyük harf; boru boyu ayrı satırda (Boru boyu)."""
     ad = KAPLAMA_AD[dil]
 
@@ -260,21 +265,23 @@ def _ovallik_mm(kalemler, sonuclar, dil):
                     _oval_mm(r.ovallik_uc, dil)) for k, r in zip(kalemler, sonuclar)))
 
 
-def _p_hucre(r, dil):
-    p = sayi(r.p_test.deger, dil)
+def _p_hucre(r, dil, iki_ondalik=False):
+    """iki_ondalik False: tam sayı bar (V-K-1; yalnız yazımda yuvarlanır, karşılaştırma ham değerle)."""
+    p = sayi(r.p_test.deger, dil) if iki_ondalik else sayi(basinc_yuvarla(r.p_test.deger), dil, 0)
     if r.p_test.deger == r.p_hesap.deger:
         return p
     sinir = {"en": "limited acc. to", "tr": "sınırlandırıldı:"}[dil]
     return f"{p} ({sinir} {atif_dil(r.p_test.atif, dil)})"
 
 
-def _test_basinci(kalemler, sonuclar, dil):
+def _test_basinci(kalemler, sonuclar, dil, basinc_iki_ondalik=False):
     return _tablo({"en": ("Item", "D (mm)", "t (mm)", "Grade", "SMYS (MPa)", "k", "P (bar)"),
                    "tr": ("Kalem", "D (mm)", "t (mm)", "Kalite", "SMYS (MPa)", "k", "P (bar)")},
                   dil,
                   ((str(k.no), sayi(k.D, dil), sayi(k.t, dil), k.grade,
                     sayi(r.malzeme["yield_min"], dil),
-                    sayi(H.k_faktoru(k.amac, k.D, k.grade).deger, dil), _p_hucre(r, dil))
+                    sayi(H.k_faktoru(k.amac, k.D, k.grade).deger, dil),
+                    _p_hucre(r, dil, basinc_iki_ondalik))
                    for k, r in zip(kalemler, sonuclar)))
 
 
@@ -350,6 +357,18 @@ def _mekanik(kalemler, sonuclar, dil):
 
 
 def _kaplama_kalinligi(kalemler, sonuclar, dil):
+    kapli = [(k, r) for k, r in zip(kalemler, sonuclar) if k.kaplama_sinifi is not None]
+    if any(k.kaplama_kalinligi is not None for k, __ in kapli):
+        # mm girilmiş (2026-11-11): sınıf / Pm müşteriye gitmez; dayanak sipariş ya da standart
+        dayanak = {"en": ("ISO 21809-1 Table 2", "Order requirement"),
+                   "tr": ("ISO 21809-1 Table 2", "Sipariş talebi")}[dil]
+        satirlar = []
+        for k, r in kapli:
+            mm, siparis = KAPL.toplam_kalinlik(k, r.pm)
+            satirlar.append((str(k.no), k.dis_kaplama, sayi(mm, dil), dayanak[siparis]))
+        return _tablo({"en": ("Item", "Coating", "Min. total thickness (mm)", "Basis"),
+                       "tr": ("Kalem", "Kaplama", "Min. toplam kalınlık (mm)", "Dayanak")},
+                      dil, satirlar)
     return _tablo({"en": ("Item", "Coating", "Pm (kg/m)", "Class", "Min. total thickness (mm)"),
                    "tr": ("Kalem", "Kaplama", "Pm (kg/m)", "Sınıf", "Min. toplam kalınlık (mm)")},
                   dil,
@@ -388,8 +407,72 @@ def _charpy(kalemler, sonuclar, dil):
                   (_charpy_satiri(k, r.charpy, dil) for k, r in zip(kalemler, sonuclar)))
 
 
-def _mandrel(kalemler, sonuclar, dil):
+class MandrelSorusu(Exception):
+    """Mandrel çapı boru dış çapının iki katını aşıyor, sipariş kararı yok (V-K-2b/V-K-13). Düz
+    Exception: HATALAR yutmasın; ekran (itp_page) sorar, cevap siparis_ozel'e yazılır. Kayıt/tablet yolunda
+    UygulamaHatasi'na çevrilir."""
+
+    def __init__(self, no, D, t, grade, agb_mm, agb_azaltilmis_mm):
+        self.no, self.D, self.t, self.grade = no, D, t, grade
+        self.agb_mm, self.agb_azaltilmis_mm = agb_mm, agb_azaltilmis_mm
+        super().__init__(_("Kalem {no} ({D} × {t} mm, {grade}): Denklem (5)'e göre hesaplanan "
+                           "kılavuzlu bükme mandrel çapı {agb} mm; bu, boru dış çapının ({D} mm) "
+                           "iki katından büyük. Dokümana ne yazılsın?").format(
+            no=no, D=sayi(D, _arayuz_dili(), 4), t=sayi(t, _arayuz_dili(), 4), grade=grade,
+            agb=sayi(self.sinir, _arayuz_dili(), 4)))
+
+    @property
+    def sinir(self):
+        """2D eşiğini aşan hesaplanan değerlerin en küçüğü: elle değer bunu aşamaz (API 5L
+        10.2.4.6.2 "shall not be larger than ... Equation (5)")."""
+        return min(x for x in (self.agb_mm, self.agb_azaltilmis_mm)
+                   if x is not None and x > H.mandrel_esigi(self.D))
+
+
+def _mandrel_satiri(k, r, dil, karar, deger):
+    """karar None: şüpheli değil. 2D eşiğini aşan Agb hücresi (ve B'si) karara göre yazılır."""
+    m, t_maks = r.mandrel, API.PARAMETRELER["bukme_t_maks_mm"]
+    pay = API.PARAMETRELER["bukme_aciklik_pay_mm"]
+
+    def hucre(agb, b, tk):
+        if agb is None:
+            return _YOK, _YOK
+        if karar is None or karar == "hesap" or agb <= H.mandrel_esigi(k.D):
+            return str(agb), sayi(b, dil)
+        if karar == "anlasma":
+            return ANLASMA[dil], ANLASMA[dil]
+        return str(deger), sayi(round(deger + 2 * tk + pay, 2), dil)
+    tam = hucre(m.agb_mm, m.b_mm, k.t)
+    azaltilmis = hucre(m.agb_azaltilmis_mm, m.b_azaltilmis_mm, t_maks)
+    return (str(k.no), sayi(k.t, dil), k.grade, sayi(m.epsilon, dil, 4), *tam, *azaltilmis)
+
+
+_KARAR_METNI = {"anlasma": N_("anlaşmaya bağlı yazıldı"),
+                "hesap": N_("hesaplanan değer yazıldı"),
+                "deger": N_("elle girilen değer ({deger} mm) yazıldı")}
+
+
+def _mandrel(kalemler, sonuclar, dil, mandrel_kararlari=None, notlar=None):
     t_maks = sayi(API.PARAMETRELER["bukme_t_maks_mm"], dil)
+    satirlar = []
+    for k, r in zip(kalemler, sonuclar):
+        karar, deger = None, None
+        if H.mandrel_supheli(k.D, r.mandrel):
+            soru = MandrelSorusu(k.no, k.D, k.t, k.grade, r.mandrel.agb_mm,
+                                 r.mandrel.agb_azaltilmis_mm)
+            karar, deger = (mandrel_kararlari or {}).get(mandrel_anahtari(k.D, k.t, k.grade),
+                                                         (None, None))
+            if karar is None or (karar == "deger" and deger > soru.sinir):
+                raise soru
+            if notlar is not None:
+                metin = _("Kalem {no} ({D} × {t} mm, {grade}): mandrel çapı Denklem (5)'e göre "
+                          "{agb} mm (boru dış çapının iki katından büyük); sipariş kararı: {karar}.").format(
+                    no=k.no, D=sayi(k.D, _arayuz_dili(), 4), t=sayi(k.t, _arayuz_dili(), 4),
+                    grade=k.grade, agb=sayi(soru.sinir, _arayuz_dili(), 4),
+                    karar=_(_KARAR_METNI[karar]).format(deger=deger))
+                if not any(n.metin == metin for n in notlar):
+                    notlar.append(Not("uyari", metin))
+        satirlar.append(_mandrel_satiri(k, r, dil, karar, deger))
     return _tablo({"en": ("Item", "t (mm)", "Grade", "ε", "Agb full thickness (mm)",
                           "Die opening B full thickness (mm)",
                           f"Agb reduced thickness, t = {t_maks} mm (mm)",
@@ -398,11 +481,7 @@ def _mandrel(kalemler, sonuclar, dil):
                           "Çene açıklığı B tam kalınlık (mm)",
                           f"Agb azaltılmış kalınlık, t = {t_maks} mm (mm)",
                           f"Çene açıklığı B azaltılmış kalınlık, t = {t_maks} mm (mm)")}, dil,
-                  ((str(k.no), sayi(k.t, dil), k.grade, sayi(r.mandrel.epsilon, dil, 4),
-                    str(r.mandrel.agb_mm), sayi(r.mandrel.b_mm, dil),
-                    _YOK if r.mandrel.agb_azaltilmis_mm is None else str(r.mandrel.agb_azaltilmis_mm),
-                    _YOK if r.mandrel.b_azaltilmis_mm is None else sayi(r.mandrel.b_azaltilmis_mm, dil))
-                   for k, r in zip(kalemler, sonuclar)))
+                  satirlar)
 
 
 def _lot(kalem, sonuc, dil):
@@ -565,7 +644,7 @@ def _kaplama_kriterleri(bolum, kalemler, sonuclar, dil):
                 sira.append(anahtar)
     nolar = [k.no for k in kalemler]
     # no yalnız aşamanın ilk satırında: devam satırı Excel'de A sütununda birleşir
-    # (KURUM_A KP'da etiket aşama başına bir kez; Antigravity BULGU-01)
+    # (KURUM_AŞ KP'da etiket aşama başına bir kez; Antigravity BULGU-01)
     satirlar, onceki, i = [], None, 0
     for asama, kriter in sira:
         rr = [kriter_satiri(std, _sinif(k, std), asama, kriter) for k in kalemler]

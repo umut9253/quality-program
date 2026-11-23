@@ -17,7 +17,8 @@ ETKI_ADI = {"ek": N_("ek şart"), "yerine": N_("yerine geçer"), "metin": N_("me
 ISARET = {"yerine": "⇄", "metin": "⇄", "siparis": "⇄", "ek": "+", "yeni_satir": "★"}
 UYGULANMAZ_ISARETI = "⊘"
 NOT_ADI = {"karsiligi_yok": N_("karşılığı yok"), "yeni_rev_var": N_("yeni revizyon var"),
-           "ezildi": N_("uygulanmadı"), "atif_kaybi": N_("atıf kaybı")}
+           "ezildi": N_("uygulanmadı"), "atif_kaybi": N_("atıf kaybı"),
+           "uyari": N_("kontrol edin"), "zaten_var": N_("eklenmedi")}
 _ALFABE = "abcçdefgğhıijklmnoöprsştuüvyz"
 
 

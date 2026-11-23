@@ -283,9 +283,21 @@ def test_yukseltme_hatasinda_anlasilir_hata_ve_baglanti_kapanir(klasor, monkeypa
 
 
 # ── BULGU-06: ITP kuralları veritabanı katmanında da (5d: tablet aynı yoldan yazacak) ──
+MUSTERI_AD = "ÖRNEK BORU SANAYİ A.Ş."
+
+
+def itp_ekle(db, r):
+    """ITP eklemeden önce müşteri kartını (id 1) açar (2026-11-17: ITP müşteri ister)."""
+    from app import musteri as M
+    if not db.get_musteri():
+        db.add_musteri(M.kayit_kur(MUSTERI_AD))
+    return db.add_itp(r)
+
+
 def itp_kaydi(no="QP-1", rev="0", durum="taslak", rev_sira=0):
     kilitli = durum != "taslak"
-    return {"no": no, "rev": rev, "rev_sira": rev_sira, "durum": durum, "baslik": {},
+    return {"no": no, "rev": rev, "rev_sira": rev_sira, "durum": durum,
+            "baslik": {"musteri": MUSTERI_AD}, "musteri_id": 1,
             "sablon": "x", "kalemler": [], "onek_duzelt": False, "siparis_ozel": [],
             "son_aktarim": None, "goruntu": {"__tur": "Dokuman"} if kilitli else None,
             "onay": {"tarih": "01.11.2026", "not": "", "kaydeden": "x"}
@@ -299,23 +311,23 @@ def itp_kaydi(no="QP-1", rev="0", durum="taslak", rev_sira=0):
 def test_itp_eklemede_yalniz_taslak_ve_sira_sifir(klasor, veri, mesaj):
     db = oturumlu()
     with pytest.raises(R.KayitHatasi, match=mesaj):
-        db.add_itp(veri)
+        itp_ekle(db, veri)
     assert db.get_itp() == []
 
 
 def test_itp_no_rev_tekilligi_veritabaninda(klasor):
     db = oturumlu()
-    db.add_itp(itp_kaydi())
+    itp_ekle(db, itp_kaydi())
     with pytest.raises(R.KayitHatasi, match="zaten var"):
-        db.add_itp(itp_kaydi(no="qp-1 "))
+        itp_ekle(db, itp_kaydi(no="qp-1 "))
     with pytest.raises(R.KayitHatasi, match="Yeni rev"):
-        db.add_itp(itp_kaydi(rev="1"))                   # aynı aile: yalnız «Yeni rev»le
+        itp_ekle(db, itp_kaydi(rev="1"))                   # aynı aile: yalnız «Yeni rev»le
     assert len(db.get_itp()) == 1
 
 
 def test_itp_guncellemede_durum_ve_sira_korunur(klasor):
     db = oturumlu()
-    db.add_itp(itp_kaydi())
+    itp_ekle(db, itp_kaydi())
     a = db.anahtar("itp", 0)
     with pytest.raises(R.KayitHatasi, match="Revize"):
         db.update_itp(0, itp_kaydi(durum="revize"), anahtar=a)
@@ -329,7 +341,7 @@ def test_itp_guncellemede_durum_ve_sira_korunur(klasor):
 
 def test_itp_yeni_rev_veritabaninda_denetlenir(klasor):
     db = oturumlu()
-    db.add_itp(itp_kaydi())
+    itp_ekle(db, itp_kaydi())
     a = db.anahtar("itp", 0)
     eski = itp_kaydi(durum="revize")
     with pytest.raises(R.KayitHatasi, match="kilitlenmeli"):     # iki etkin taslak olurdu
@@ -346,12 +358,12 @@ def test_itp_revizyon_zinciri_bolunemez(klasor):
     """Başka revizyonu olan taslağın no'su değişmez (şartnameyle aynı; doğrulama ajanı bulgu 1).
     Tek revizyonlu taslakta no değiştirilebilir."""
     db = oturumlu()
-    db.add_itp(itp_kaydi())
+    itp_ekle(db, itp_kaydi())
     db.itp_yeni_rev(0, itp_kaydi(durum="revize"), itp_kaydi(rev="1", rev_sira=1),
                     anahtar=db.anahtar("itp", 0))
     with pytest.raises(R.KayitHatasi, match="zinciri"):
         db.update_itp(1, itp_kaydi(no="QP-X", rev="1", rev_sira=1), anahtar=db.anahtar("itp", 1))
-    db.add_itp(itp_kaydi(no="QP-2"))
+    itp_ekle(db, itp_kaydi(no="QP-2"))
     db.update_itp(2, itp_kaydi(no="QP-3"), anahtar=db.anahtar("itp", 2))
     assert [r["no"] for r in db.get_itp()] == ["QP-1", "QP-1", "QP-3"]
 
@@ -360,7 +372,7 @@ def test_itp_onayinda_kilit_goruntusu_son_aktarimdir(klasor):
     """Müşteriye giden Excel neyse kilit odur (doğrulama ajanı bulgu 2; yeni rev'deki kuralla aynı)."""
     db = oturumlu()
     son = {"__tur": "Dokuman", "x": 1}
-    db.add_itp(dict(itp_kaydi(), son_aktarim=son))
+    itp_ekle(db, dict(itp_kaydi(), son_aktarim=son))
     a = db.anahtar("itp", 0)
     with pytest.raises(R.KayitHatasi, match="görüntü"):
         db.update_itp(0, dict(itp_kaydi(durum="onayli"), son_aktarim=son,

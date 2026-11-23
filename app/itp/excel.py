@@ -5,7 +5,7 @@
 ITP formatı KURUM_C-ITP düzenini izler (Word sırası, 2026-11-03): "Document
 Information" kapak sayfası (başlık alanları) + "General Information" sayfası (kalem listesi,
 şartname listesi, lejant; başlığı her basılı sayfada) + "ITP" sayfası (başlık, sütun
-başlıkları, bölüm/aktivite satırları, lejant, imza). KP formatı KURUM_A-KP düzenini izler: tek
+başlıkları, bölüm/aktivite satırları, lejant, imza). KP formatı KURUM_AŞ-KP düzenini izler: tek
 "Kalite Planı" sayfası (üst blok, sütun başlıkları, bölüm 2 = Şartname listesi). Metinler yalnızca Dokuman'dan gelir; burada
 yalnızca sabit düzen etiketleri vardır (ITP şablonu İngilizce, KP Türkçe). PyQt6 import edilmez.
 
@@ -19,6 +19,8 @@ from io import BytesIO
 from pathlib import Path
 
 from openpyxl import Workbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+from openpyxl.utils.exceptions import IllegalCharacterError
 from openpyxl.drawing.image import Image as XLImage
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
@@ -125,7 +127,13 @@ def _dolgu(renk):
 
 def _yaz(ws, r, c, deger, *, kalin=False, boyut=9, renk=None, dolgu=None, yatay="left",
          dikey="top", kenar=True, ad="Calibri"):
-    h = ws.cell(r, c, deger if deger != "" else None)
+    try:
+        h = ws.cell(r, c, deger if deger != "" else None)
+    except IllegalCharacterError:
+        # XML'de yasak kontrol karakteri (NUL, VT, FF, ESC vb.): tek anlasilir hata (Antigravity D-D1)
+        raise ValueError(_("Belgede Excel'e yazılamayan görünmez karakter var ({hucre} hücresi: {deger}); "
+                           "alanı düzeltin.").format(hucre=ws.cell(r, c).coordinate,
+                                                     deger="«" + ILLEGAL_CHARACTERS_RE.sub("?", str(deger))[:40] + "»")) from None
     if isinstance(h.value, str) and h.value.startswith("="):
         h.data_type = "s"   # başlık vb. kullanıcı metni formül olarak çalışmaz (Antigravity BULGU-03)
     h.font = Font(name=ad, b=kalin, sz=boyut, color=renk)
@@ -395,7 +403,7 @@ def _genel_bilgi_sayfasi(ws, d):
         # KURUM_C ITP biçimi "PE(<t>mm)/BARE": büyük harf, kalınlık = ISO 21809-1 min toplam
         dis = KAPLAMA_EN.get(k.dis_kaplama, k.dis_kaplama).upper()
         if k.kaplama_sinifi:
-            mm = KAPL.min_kalinlik(k.kaplama_sinifi, k.kalinlik_sinifi, s.pm).deger
+            mm = KAPL.toplam_kalinlik(k, s.pm)[0]
             dis += f"({_sayi(mm)}mm)"
         ic = KAPLAMA_EN.get(k.ic_kaplama, k.ic_kaplama).upper()
         for c, deger in enumerate((str(k.no), _sayi(k.D), _sayi(k.t), f"{k.grade} {k.psl}",
@@ -445,10 +453,10 @@ def _tablo_basligi(ws, r, basliklar):
     return r + 1
 
 
-# --- KP sayfası (KURUM_A KP düzeni, 11 sütun) ------------------------------------------
+# --- KP sayfası (KURUM_AŞ KP düzeni, 11 sütun) ------------------------------------------
 
 def _kp_aktivite(s):
-    """AKTİVİTE/PROSES hücresi: "no) aktivite" (KURUM_A "1) Ebat" biçimi)."""
+    """AKTİVİTE/PROSES hücresi: "no) aktivite" (KURUM_AŞ "1) Ebat" biçimi)."""
     if s.no:
         return f"{s.no}) {s.aktivite}" if s.aktivite else f"{s.no})"
     return s.aktivite

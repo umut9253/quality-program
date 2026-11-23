@@ -10,6 +10,8 @@ HTTPS üzerinden açar ve tablet arayüzünü (tablet/web/) sunar.
   → oturum jetonu; diğer tüm /api istekleri `Authorization: Bearer <jeton>` ister.
 - Yazma: POST /api/{bölüm}, PUT/DELETE /api/{bölüm}/{id} — en az Düzenleyici rolü; her
   yazma değişiklik kaydıyla tek işlemde; eski sürümle yazma 409 (iyimser kilit).
+- ITP / Kalite Planı (Plan 5d-1): yalnız okuma. GET /api/itp (liste), /api/itp/{id} (bilgi +
+  önizleme), /api/itp/{id}/excel (müşteriye giden Excel; en az Düzenleyici). Sunucu ITP'ye yazmaz.
 - Arayüz dosyaları (HTML/JS/CSS) veri içermez, girişsiz sunulur (beyaz liste).
 """
 import hashlib
@@ -29,6 +31,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from . import config as C
 from . import database
+from . import firma as firma_ayar
 from . import kimlik
 from .ozet import ozet
 from .search_utils import matches_query
@@ -96,6 +99,17 @@ class _IstekHatasi(Exception):
         self.kod = kod
 
 
+class _Ikili:
+    """JSON olmayan yanıt (indirilen dosya). ad yalnız [A-Za-z0-9_.-] olmalı (başlığa girer)."""
+    def __init__(self, ad, govde, tur):
+        if not DOSYA_ADI.fullmatch(ad):
+            raise ValueError(f"güvensiz dosya adı: {ad!r}")
+        self.ad, self.govde, self.tur = ad, govde, tur
+
+
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
 def _isleyici():
     class Isleyici(BaseHTTPRequestHandler):
         server_version = "KaliteYS"   # sürüm bilgisi sızdırma
@@ -106,11 +120,13 @@ def _isleyici():
             pass
 
         # ── yanıt ───────────────────────────────────────────────────
-        def _gonder(self, kod, govde, tur):
+        def _gonder(self, kod, govde, tur, ek_basliklar=()):
             try:
                 self.send_response(kod)
                 self.send_header("Content-Type", tur)
                 self.send_header("Content-Length", str(len(govde)))
+                for ad, deger in ek_basliklar:
+                    self.send_header(ad, deger)
                 for ad, deger in GUVENLIK_BASLIKLARI:
                     self.send_header(ad, deger)
                 self.end_headers()
@@ -159,6 +175,9 @@ def _isleyici():
         def do_POST(self):
             self._api("POST", urlparse(self.path))
 
+        def do_PATCH(self):                # 501 HTML yerine JSON 405 (BULGU-12)
+            self._api("PATCH", urlparse(self.path))
+
         def do_PUT(self):
             self._api("PUT", urlparse(self.path))
 
@@ -193,6 +212,9 @@ def _isleyici():
                 kod, nesne = 500, {"hata": OKUNAMADI}
             finally:
                 c.close()
+            if isinstance(nesne, _Ikili):
+                return self._gonder(kod, nesne.govde, nesne.tur, (
+                    ("Content-Disposition", f'attachment; filename="{nesne.ad}"'),))
             self._json(kod, nesne)
 
         def _yonlendir(self, c, yontem, u):
@@ -225,6 +247,8 @@ def _isleyici():
                 veri = database.tum_veri(self.server.veri_yolu)
                 return 200, ozet(*(veri.get(b, []) for b in BOLUMLER), bugun=date.today(),
                                  uyari_gun=C.CERT_UYARI_GUN)
+            if parca and parca[0] == "itp":
+                return self._itp(c, yontem, parca[1:], u, k)
             if not parca or parca[0] not in BOLUMLER:
                 raise _IstekHatasi(404, "bilinmeyen adres")
             b = parca[0]
@@ -253,6 +277,48 @@ def _isleyici():
                     database.kayit_sil(c, b, kid, surum, k.ad, "tablet")
                     return 200, {"tamam": True}
             raise _IstekHatasi(404, "bilinmeyen adres")
+
+        def _itp(self, c, yontem, parca, u, k):
+            """ITP / KP salt okunur (Plan 5d-1): liste, bilgi + önizleme, müşteriye giden Excel.
+            Bu uç veritabanına yazmaz; kurallar app/itp/tablet.py'de."""
+            from .itp import goruntu, tablet     # geç: ITP motoru yalnız gerektiğinde yüklensin
+            # isascii + uzunluk: "²".isdigit() True ama int() hata verir; dev sayı int sınırını aşar
+            if (len(parca) > 2 or (len(parca) == 2 and parca[1] != "excel") or (parca and not (
+                    parca[0].isascii() and parca[0].isdigit() and len(parca[0]) <= 18))):
+                raise _IstekHatasi(404, "bilinmeyen adres")
+            if yontem != "GET":
+                raise _IstekHatasi(405, "ITP / Kalite Planı tablette yalnız görüntülenir.")
+            yol = self.server.veri_yolu
+            indirebilir = kimlik.yetkili(k.rol, kimlik.DUZENLEYICI)
+            kayitlar = database.bolum_kayitlari(yol, "itp")
+            # V-M-14: güncel kart adı için YALNIZ ad (kimlik → ad); iletişim bilgisi ağa çıkmaz (V-M-8)
+            musteriler = {r["_id"]: {"ad": r["ad"]} for r in database.bolum_kayitlari(yol, "musteri")
+                          if isinstance(r.get("ad"), str)}
+            if not parca:
+                q = parse_qs(u.query).get("q", [""])[0]
+                return 200, {"kayitlar": tablet.liste(kayitlar, q, musteriler),
+                             "indirebilir": indirebilir}
+            kayit = next((r for r in kayitlar if r["_id"] == int(parca[0])), None)
+            if kayit is None:
+                raise _IstekHatasi(404, "Kayıt bulunamadı; başka bir cihazda silinmiş olabilir.")
+            firma = firma_ayar.oku(c)
+            if len(parca) == 1:
+                sartnameler = {r["_id"]: r for r in database.bolum_kayitlari(yol, "sartname")}
+                try:
+                    return 200, dict(tablet.detay(kayit, firma.ad, sartnameler, musteriler),
+                                     indirebilir=indirebilir)
+                except tablet.KayitBozuk as e:
+                    raise _IstekHatasi(409, str(e))
+            if not indirebilir:
+                raise database.YetkiHatasi(f"'{k.ad}' kullanıcısının rolü "
+                                           f"({kimlik.ROL_ADI[k.rol]}) Excel indirmeye yetmiyor.")
+            try:
+                ad, govde = tablet.excel(kayit, firma)
+            except (tablet.ExcelYok, tablet.KayitBozuk) as e:
+                raise _IstekHatasi(409, str(e))
+            except (goruntu.GoruntuHatasi, ValueError) as e:   # bozuk görüntü, firma adı / logo
+                raise _IstekHatasi(409, str(e))
+            return 200, _Ikili(ad, govde, XLSX)
 
         # ── dosyalar ────────────────────────────────────────────────
         def _apk(self):

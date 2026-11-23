@@ -23,7 +23,7 @@ import shutil
 import sqlite3
 from datetime import date, datetime
 
-from . import firma as firma_ayar, kimlik
+from . import firma as firma_ayar, kimlik, musteri as musteri_kural
 from .dil import _
 
 # Proje kökü: app/ klasörünün bir üstü
@@ -35,9 +35,9 @@ AUTO_BACKUP_KEEP = 14   # tutulacak günlük otomatik yedek sayısı
 DB_ADI = "kalite.db"
 TASINDI_ISARETI = "kalite.db.tasindi"   # taşıma yapıldı işareti (data/ içinde)
 KILIT_BEKLEME = 5   # sn; başka bağlantı yazarken bekleme süresi
-SEMA_SURUMU = 7   # 1: veri tabloları; 2: + surum, kimlik, değişiklik kaydı; 3: + cihaz_hata; 4: + itp; 5: + sartname; 6: + ayarlar (firma); 7: + kullanicilar.dil
+SEMA_SURUMU = 8   # 1: veri tabloları; 2: + surum, kimlik, değişiklik kaydı; 3: + cihaz_hata; 4: + itp; 5: + sartname; 6: + ayarlar (firma); 7: + kullanicilar.dil; 8: + musteri (+ eski ITP adlarının göçü)
 
-SECTIONS = ("pqr", "wps", "std", "cert", "itp", "sartname")
+SECTIONS = ("pqr", "wps", "std", "cert", "itp", "sartname", "musteri")
 # bölüm → veri'den türetilen sorgu sütunları (JSON anahtarı = sütun adı)
 TURETILMIS = {
     "wps": ("no", "rev", "pqr", "durum"),
@@ -46,6 +46,7 @@ TURETILMIS = {
     "cert": ("no", "ad", "org", "bitis"),
     "itp": ("no", "rev", "durum"),
     "sartname": ("kurum", "ad", "tur", "no", "rev", "durum"),
+    "musteri": ("ad", "durum"),
 }
 
 
@@ -84,7 +85,8 @@ def _veri_tablolari(c):
         c.execute(f"CREATE TABLE IF NOT EXISTS {b} (id INTEGER PRIMARY KEY, "
                   f"sira INTEGER NOT NULL, veri TEXT NOT NULL CHECK (json_valid(veri)), "
                   f"surum INTEGER NOT NULL DEFAULT 0{turet})")
-        c.execute(f"CREATE INDEX IF NOT EXISTS {b}_no ON {b}(no)")
+        if "no" in TURETILMIS[b]:   # musteri'de no sütunu yok
+            c.execute(f"CREATE INDEX IF NOT EXISTS {b}_no ON {b}(no)")
 
 
 def _sema_kur(c):
@@ -124,8 +126,10 @@ def bolum_kayitlari(yol, b):
     _bolum(b)
     c = _baglan(yol, salt_okunur=True)
     try:
-        return [dict(json.loads(v), _id=i, _surum=u)
-                for i, v, u in c.execute(f"SELECT id, veri, surum FROM {b} ORDER BY sira, id")]
+        # sözlük olmayan JSON satırı listeyi düşürmez: yalnız kimlikli boş kayıt (BULGU-11)
+        satirlar = c.execute(f"SELECT id, veri, surum FROM {b} ORDER BY sira, id").fetchall()
+        return [dict(x if isinstance(x := json.loads(v), dict) else {}, _id=i, _surum=u)
+                for i, v, u in satirlar]
     finally:
         c.close()
 
@@ -139,7 +143,7 @@ def _bolum(b):
 def _kaydet_degisiklik(c, b, kid, islem, once, sonra, kim, kaynak):
     d = sonra or once or {}
     no = d.get("no", "")
-    if b == "sartname" and not no:   # şartnamede no boş olabilir: kayıt adıyla görünsün
+    if b in ("sartname", "musteri") and not no:   # no yok/boş olabilir: kayıt adıyla görünsün
         no = d.get("ad", "")
     c.execute("INSERT INTO degisiklikler (zaman, kullanici, kaynak, bolum, kayit_id, kayit_no, "
               "islem, once, sonra) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -227,10 +231,24 @@ def _sil_ic(c, b, kid, surum, kim, kaynak):
     _kaydet_degisiklik(c, b, kid, "sil", once, None, kim, kaynak)
 
 
+def _musteri_bagli_itp_yok(c, kid):
+    """Müşteri kartı silinmeden hemen önce, YAZMA işleminin içinde (D-1): karta bağlı ITP kaydı
+    kalmadıysa geçer. Bellekteki plan / denetim ile işlem arasında başka bağlantı karta ITP
+    bağlamış olabilir; silinirse kayıt silinmiş karta işaret ederdi."""
+    n = c.execute("SELECT COUNT(*) FROM itp WHERE json_extract(veri, '$.musteri_id') = ?",
+                  (kid,)).fetchone()[0]
+    if n:
+        raise CakismaHatasi(_("Müşteri kartına bu arada {n} ITP kaydı bağlandı (başka bir cihaz); "
+                              "kart silinmedi, hiçbir şey yazılmadı. Liste yenilendi.").format(n=n))
+
+
 @_sql
 def kayit_sil(c, b, kid, surum, kim, kaynak):
     _bolum(b)
     with c:
+        if b == "musteri":
+            c.execute("BEGIN IMMEDIATE")
+            _musteri_bagli_itp_yok(c, kid)
         _sil_ic(c, b, kid, surum, kim, kaynak)
 
 
@@ -269,6 +287,107 @@ def kilitli_duzelt_yaz(c, b, kid, veri, surum, kim, kaynak, olay, kayit_adi, ger
         c.execute("BEGIN IMMEDIATE")
         _guncelle_ic(c, b, kid, veri, metin, surum, kim, kaynak)
         kimlik._olay(c, olay, kayit_adi, yapan=kim, ayrinti=gerekce)
+
+
+@_sql
+def musteri_ad_yaz(c, kid, veri, surum, itp_yazilacak, kim, kaynak):
+    """Müşteri adı değişikliği: kart + bağlı TASLAK ITP kayıtlarının baslik.musteri alanı TEK
+    işlemde (ortada hata ya da sürüm çakışması: hiçbiri yazılmaz). itp_yazilacak:
+    [(ITP kayıt id, yeni veri, beklenen sürüm)]."""
+    metin = _veri_kontrol(veri)
+    itp_metin = [(i, v, _veri_kontrol(v), s) for i, v, s in itp_yazilacak]
+    with c:
+        c.execute("BEGIN IMMEDIATE")
+        _guncelle_ic(c, "musteri", kid, veri, metin, surum, kim, kaynak)
+        for i, v, m, s in itp_metin:
+            _guncelle_ic(c, "itp", i, v, m, s, kim, kaynak)
+
+
+def birlestir_kilitli_kontrol(kilitli_sayisi, yonetici, gerekce):
+    """C-O2 (KARAR 2026-11-23): kaynak karta bağlı kilitli (onaylı / revize) ITP kaydı varsa
+    birleştirmeyi yalnız Yönetici (ya da kullanıcısız sistem kipi, V-M-29 emsali) gerekçeyle yapar.
+    Kilitli kayıt yoksa denetim yok (Düzenleyici bugünkü gibi, gerekçesiz)."""
+    if not kilitli_sayisi:
+        return
+    if not yonetici:
+        raise YetkiHatasi(_("Onaylı / revize ITP kaydı bağlı müşteri kartını yalnız Yönetici "
+                            "birleştirebilir ({n} kilitli kayıt).").format(n=kilitli_sayisi))
+    if not (isinstance(gerekce, str) and gerekce.strip()):
+        raise musteri_kural.MusteriHatasi(_("Kaynak karta bağlı onaylı / revize ITP kaydı var; "
+                                            "birleştirme gerekçesi zorunludur."))
+
+
+@_sql
+def musteri_birlestir_yaz(c, kaynak_kart, hedef_kart, itp_yazilacak, kim, kaynak, *, yonetici,
+                          gerekce, kayit_adi):
+    """Müşteri elle birleştirme (V-M-4) TEK işlemde: hedef kart değişmemiş mi (sürüm), kaynağa bağlı
+    ITP kayıtları, kaynak kartın silinmesi. Ortada hata ya da sürüm çakışması: hiçbiri yazılmaz.
+    kaynak_kart / hedef_kart: (id, beklenen sürüm); itp_yazilacak: [(ITP id, yeni veri, sürüm)].
+    C-O2: kaynağa bağlı kilitli kayıt sayısı İŞLEMİN İÇİNDE (yazmalardan önce) sayılır; plan ile
+    işlem arasında başka bağlantı bir taslağı onaylamışsa da yakalanır. Kilitli kayıt varsa
+    `birlestir_kilitli_kontrol` (yonetici: kullanıcı Yönetici ya da sistem kipi) ve gerekçeli
+    güvenlik olay kaydı ("musteri_birlestir_kilitli"; kayıt sütununda kayit_adi) aynı işlemde."""
+    from .itp.kayit import TASLAK
+    itp_metin = [(i, v, _veri_kontrol(v), s) for i, v, s in itp_yazilacak]
+    with c:
+        c.execute("BEGIN IMMEDIATE")
+        kilitli = c.execute("SELECT COUNT(*) FROM itp WHERE json_extract(veri, '$.musteri_id') = ? "
+                            "AND durum IS NOT ?", (kaynak_kart[0], TASLAK)).fetchone()[0]
+        birlestir_kilitli_kontrol(kilitli, yonetici, gerekce)
+        _mevcut(c, "musteri", *hedef_kart)
+        for i, v, m, s in itp_metin:
+            _guncelle_ic(c, "itp", i, v, m, s, kim, kaynak)
+        _musteri_bagli_itp_yok(c, kaynak_kart[0])   # plan sonrası bağlanan kayıt kaynak silinmesin
+        _sil_ic(c, "musteri", *kaynak_kart, kim, kaynak)
+        if kilitli:
+            kimlik._olay(c, "musteri_birlestir_kilitli", kayit_adi, yapan=kim,
+                         ayrinti=gerekce.strip())
+
+
+@_sql
+def itp_musteri_bagla_yaz(c, kid, veri, surum, kart, kim, kaynak, olay, kayit_adi, gerekce):
+    """O-2 / O-2b: kilitli ITP kaydına müşteri bağlantısı TEK işlemde: hedef kart değişmemiş mi
+    (sürüm; arada pasife alındıysa da değişmiştir), kayıt güncellemesi + değişiklik kaydı + gerekçeli
+    güvenlik olay kaydı (V-M-29; kilitli düzeltme emsali). Kilit kuralı (`kayit.guncelle_kontrol`) bu
+    yolda bilinçli olarak atlanır (birleştirme emsali, V-M-14). kart: (id, beklenen sürüm)."""
+    metin = _veri_kontrol(veri)
+    with c:
+        c.execute("BEGIN IMMEDIATE")
+        _mevcut(c, "musteri", *kart)
+        _guncelle_ic(c, "itp", kid, veri, metin, surum, kim, kaynak)
+        kimlik._olay(c, olay, kayit_adi, yapan=kim, ayrinti=gerekce)
+
+
+def _musteri_goc(c):
+    """Şema 8 göçü (_yukselt işleminin içinde): eski ITP kayıtlarındaki serbest metin adlardan
+    müşteri kartları açar, kayıtları karta bağlar. Taslakta baslik.musteri kart adına eşitlenir;
+    kilitli kaydın baslik / goruntu'su değişmez, yalnız musteri_id eklenir. Boş / bozuk adlı kayıt
+    atlanır. Döner: özet sözlüğü ya da (işlenecek kayıt yoksa) None. Özetteki "eslesme" (V-M-10):
+    [{"eski": eski ad, "kart": kart adı, "kayit": o ada sahip kayıt sayısı}] kart sırasıyla."""
+    from .itp.kayit import TASLAK
+    satirlar = c.execute("SELECT id, veri, surum FROM itp ORDER BY sira, id").fetchall()
+    kayitlar = [json.loads(v) for __, v, __ in satirlar]
+    plan = musteri_kural.goc_plani(kayitlar)
+    if not (plan["kartlar"] or plan["bos"] or plan["okunamayan"]):
+        return None
+    baglanan, eslesme = 0, []
+    for k in plan["kartlar"]:
+        kart = musteri_kural.kayit_kur(k["ad"])
+        kid = _ekle_ic(c, "musteri", kart, _veri_kontrol(kart), "sistem", "goc")
+        eski_adlar = {}   # V-M-10: bu karta bağlanan eski adlar (düzeltilmiş yazım) ve kayıt sayısı
+        for n in k["indeksler"]:
+            r = kayitlar[n]
+            eski = musteri_kural.ad_duzelt(r["baslik"]["musteri"])
+            eski_adlar[eski] = eski_adlar.get(eski, 0) + 1
+            yeni = dict(r, musteri_id=kid)
+            if r.get("durum") == TASLAK:
+                yeni["baslik"] = dict(r["baslik"], musteri=kart["ad"])
+            _guncelle_ic(c, "itp", satirlar[n][0], yeni, _veri_kontrol(yeni), satirlar[n][2],
+                         "sistem", "goc")
+            baglanan += 1
+        eslesme += [{"eski": e, "kart": kart["ad"], "kayit": s} for e, s in eski_adlar.items()]
+    return {"musteri": len(plan["kartlar"]), "baglanan": baglanan, "bos": len(plan["bos"]),
+            "okunamayan": len(plan["okunamayan"]), "eslesme": eslesme}
 
 
 def degisiklik_kayitlari(c, sinir=1000, bolum=None):
@@ -327,6 +446,7 @@ SAMPLE_DATA = {
     ],
     "itp": [],
     "sartname": [],
+    "musteri": [],
 }
 
 
@@ -363,6 +483,7 @@ class Database:
         yol = db_yolu()
         if not os.path.exists(yol):
             self._olustur(yol)
+        self.musteri_goc_ozeti = None   # şema 8 göçü bu açılışta çalıştıysa özet sözlüğü
         self._c = self._ac(yol)
         isaret = os.path.join(DATA_DIR, TASINDI_ISARETI)
         if os.path.exists(DATA_FILE) and not os.path.exists(isaret):
@@ -416,7 +537,7 @@ class Database:
     def _yazma_oncesi(self):
         if self.kullanici is not None and not kimlik.yetkili(self.kullanici.rol,
                                                              kimlik.DUZENLEYICI):
-            raise YetkiHatasi(_("'{ad}' kullanıcısının rolü ({d}) kayıt değiştirmeye yetmiyor.").format(ad=self.kullanici.ad, d=_(kimlik.ROL_ADI[self.kullanici.rol])))
+            raise YetkiHatasi(_("'{ad}' kullanıcısının rolü ({d}) kayıt değiştirmeye yetmiyor.").format(ad=self.kullanici.ad, d=_(kimlik.ROL_ADI.get(self.kullanici.rol, str(self.kullanici.rol)))))
         if self.disaridan_degisti():   # liste indeksleri kaymış olabilir: eski görünümle yazma
             self.yeniden_yukle()
             raise CakismaHatasi(_("Kayıtlar başka bir cihazda (tablet) değiştirildi; liste "
@@ -604,11 +725,13 @@ class Database:
                 if "surum" not in sutunlar:
                     c.execute(f"ALTER TABLE {b} ADD COLUMN surum INTEGER NOT NULL DEFAULT 0")
             _ek_sema(c)
+            ozet = _musteri_goc(c) if surum < 8 else None
             c.execute(f"PRAGMA user_version = {SEMA_SURUMU}")
             c.execute("COMMIT")
         except Exception:
             c.execute("ROLLBACK")
             raise
+        self.musteri_goc_ozeti = ozet
 
     def _preserve_corrupt_file(self, yol):
         """Bozuk DB'yi (ve WAL'ını) yedek/ altına kopyalar; kopyalanamazsa nedenini döndürür."""
@@ -733,6 +856,7 @@ class Database:
         from .itp import kayit
         self._itp_tutarli(r)
         kayit.ekle_kontrol(self._data["itp"], r)
+        kayit.musteri_kontrol(r, self.musteri_sozlugu())
         return self._ekle("itp", r)
 
     @staticmethod
@@ -747,7 +871,9 @@ class Database:
         """Kilitli kayıt düzenlenmez; taslak → taslak / onaylı (revize yalnız yeni rev'le)."""
         from .itp import kayit   # geç: ITP motoru yalnız gerektiğinde yüklensin
         self._itp_tutarli(r)
-        kayit.guncelle_kontrol(self._data["itp"], self._hedef("itp", i, anahtar)[0], r)
+        j = self._hedef("itp", i, anahtar)[0]
+        kayit.guncelle_kontrol(self._data["itp"], j, r)
+        kayit.musteri_kontrol(r, self.musteri_sozlugu())   # taslak kaydı ve ONAY (V-M-5, V-M-9)
         self._guncelle("itp", i, r, anahtar)
 
     def itp_yeni_rev(self, i, eski, yeni, anahtar=None):
@@ -758,6 +884,7 @@ class Database:
         j, surum = self._hedef("itp", i, anahtar)
         from .itp import kayit
         kayit.yeni_rev_kontrol(self._data["itp"], j, eski, yeni)
+        kayit.musteri_kontrol(yeni, self.musteri_sozlugu())   # Y-1b, V-M-5/9: kuralı bozan taslak yazılmaz
         try:
             kid = rev_yaz(self._c, "itp", self._ids["itp"][j], eski, surum, yeni, self._kim(),
                           self.kaynak)
@@ -782,6 +909,118 @@ class Database:
                         "itp_kilitli_sil", f"{veri['no']} Rev.{veri['rev']}", gerekce.strip())
         finally:
             self.yeniden_yukle()
+
+    # ── Müşteri kartları (2026-11-17) ────────────────────────────────
+    def get_musteri(self):          return self._data["musteri"]
+
+    def musteri_sozlugu(self):
+        """Müşteri kart id → kayıt (ITP kaydı karta musteri_id ile bağlanır)."""
+        return dict(zip(self._ids["musteri"], self._data["musteri"]))
+
+    def add_musteri(self, r):
+        """Ad zorunlu ve tekil (tr_fold + boşluk sadeleştirme). Döner: id."""
+        self._yazma_oncesi()   # A-O1: kural denetimi taze listeyle (bayat önbellekte yanlış hata olmasın)
+        musteri_kural.ekle_kontrol(self._data["musteri"], r)
+        return self._ekle("musteri", r)
+
+    def update_musteri(self, i, r, anahtar=None):
+        """Pasife alma / etkinleştirme de budur (durum alanı). Ad değişirse karta bağlı TASLAK ITP
+        kayıtlarının baslik.musteri alanı aynı işlemde yeni adı alır; onaylı / revize kayıt
+        (müşteriye giden belge) eski adla kalır. Belgede ÖZEL ad taşıyan taslak (V-M-31,
+        `musteri_ozel_ad`) ezilmez."""
+        from .itp.kayit import OZEL_AD, TASLAK
+        self._yazma_oncesi()   # A-O1: kural denetimi taze listeyle (bayat önbellekte yanlış hata olmasın)
+        j = self._hedef("musteri", i, anahtar)[0]
+        musteri_kural.guncelle_kontrol(self._data["musteri"], j, r)
+        if self._data["musteri"][j]["ad"] == r["ad"]:
+            self._guncelle("musteri", i, r, anahtar)
+            return
+        j, surum = self._hedef("musteri", i, anahtar)
+        kid = self._ids["musteri"][j]
+        yazilacak = [(self._ids["itp"][n], dict(k, baslik=dict(k["baslik"], musteri=r["ad"])),
+                      self._surum["itp"][n])
+                     for n, k in enumerate(self._data["itp"])
+                     if k.get("musteri_id") == kid and k["durum"] == TASLAK and not k.get(OZEL_AD)
+                     and isinstance(k.get("baslik"), dict) and k["baslik"].get("musteri") != r["ad"]]
+        try:
+            musteri_ad_yaz(self._c, kid, r, surum, yazilacak, self._kim(), self.kaynak)
+        finally:
+            self.yeniden_yukle()   # başarıda kart + taslaklar; hatada (geri alındı) güncel hal
+
+    def delete_musteri(self, i, anahtar=None):
+        """Kullanılmamış kart silinir; ITP kaydı bağlıysa MusteriHatasi (pasife alınır)."""
+        self._yazma_oncesi()
+        j = self._hedef("musteri", i, anahtar)[0]
+        musteri_kural.sil_kontrol(self._ids["musteri"][j], self._data["itp"])
+        self._sil("musteri", i, anahtar)
+
+    def musteri_birlestir(self, kaynak_kart, hedef_kart, onaylanan_itp=None, gerekce=""):
+        """Elle birleştirme (V-M-4). kaynak_kart / hedef_kart: db.anahtar("musteri", i) (pencere
+        açılmadan alınır). Kaynağa bağlı TÜM ITP kayıtları hedefe bağlanır: taslakta baslik.musteri
+        hedefin adını alır (belgede özel ad taşıyan taslak hariç, V-M-31); kilitli (onaylı / revize)
+        kayıtta yalnız musteri_id değişir (baslik ve
+        goruntu müşteriye gitmiş belgedir, değişmez). Hedef kartın alanları korunur, kaynak kart
+        silinir. Hepsi tek işlemde. Döner: {"taslak": n, "kilitli": m}.
+        onaylanan_itp (A-O5): kullanıcının onay sorusunda gördüğü ITP id kümesi; kaynağa şimdi bağlı
+        küme farklıysa CakismaHatasi (hiçbir şey yazılmaz). None: denetim yok.
+        C-O2 (KARAR 2026-11-23): kaynağa bağlı kilitli kayıt varsa yalnız Yönetici (ya da kullanıcısız
+        sistem kipi) gerekçeyle birleştirir; gerekçe "musteri_birlestir_kilitli" güvenlik olayına
+        yazılır. Denetim yazma işleminin İÇİNDE, veritabanındaki güncel kayıtlara göre yapılır
+        (`musteri_birlestir_yaz`); yalnız taslaklı kartta gerekçe istenmez, olay yazılmaz."""
+        from .itp.kayit import OZEL_AD
+        self._yazma_oncesi()
+        kartlar = self.musteri_sozlugu()
+        plan = musteri_kural.birlestir_plani(kaynak_kart[0], hedef_kart[0], kartlar,
+                                             self._data["itp"])
+        if onaylanan_itp is not None:
+            simdiki = {self._ids["itp"][n] for n in plan["taslak"] + plan["kilitli"]}
+            if simdiki != set(onaylanan_itp):
+                self.yeniden_yukle()
+                raise CakismaHatasi(_("Onay sorusundan sonra kaynak karta bağlı ITP kayıtları "
+                                      "değişti; hiçbir şey yazılmadı. Liste yenilendi, işlemi "
+                                      "tekrar yapın."))
+        ad = kartlar[hedef_kart[0]]["ad"]
+        yazilacak = []
+        for n in plan["taslak"] + plan["kilitli"]:
+            r = self._data["itp"][n]
+            yeni = dict(r, musteri_id=hedef_kart[0])
+            if n in plan["taslak"] and isinstance(r.get("baslik"), dict) and not r.get(OZEL_AD):
+                yeni["baslik"] = dict(r["baslik"], musteri=ad)
+            yazilacak.append((self._ids["itp"][n], yeni, self._surum["itp"][n]))
+        try:
+            musteri_birlestir_yaz(
+                self._c, kaynak_kart, hedef_kart, yazilacak, self._kim(), self.kaynak,
+                yonetici=self.kullanici is None or self.kullanici.rol == kimlik.YONETICI,
+                gerekce=gerekce, kayit_adi=f"{kartlar[kaynak_kart[0]]['ad']} → {ad}")
+        finally:
+            self.yeniden_yukle()   # başarıda yeni hal; hatada (geri alındı) güncel hal
+        return {"taslak": len(plan["taslak"]), "kilitli": len(plan["kilitli"])}
+
+    def itp_musteri_bagla(self, i, kart, *, belge_adi, gerekce, anahtar=None):
+        """O-2 (2026-11-20): müşteri listesinden önce onaylanmış, müşterisiz KİLİTLİ kayda yalnız
+        Yönetici müşteri bağlantısı (`musteri_id`) ekler; belge (baslik, goruntu, onay, son_aktarim)
+        değişmez. O-2b: belgede müşteri adı BOŞ olan bağlı kilitli kaydın bağlantısı başka aktif
+        karta taşınır; belgede adı dolu bağlı kayıt reddedilir. V-M-28: `belge_adi` sonraki revizyon
+        / kopyada kullanılacak ad (`kayit.musteri_bagla`). V-M-29: gerekçe zorunlu; güvenlik olay
+        kaydı ("itp_musteri_bagla" / "itp_musteri_yeniden_bagla"). kart: db.anahtar("musteri", j)
+        (seçimden hemen sonra alınır). Tek işlem, sürüm denetimi, değişiklik kaydı. Tablet bu yolu
+        kullanmaz (sunucu ITP'ye yazmaz)."""
+        from .itp import kayit
+        if self.kullanici is not None and self.kullanici.rol != kimlik.YONETICI:
+            raise YetkiHatasi(_("Kilitli kayda müşteri bağlantısını yalnız Yönetici ekleyebilir."))
+        self._yazma_oncesi()
+        j, surum = self._hedef("itp", i, anahtar)
+        eski = self._data["itp"][j]
+        yeni = kayit.musteri_bagla(eski, kart[0], self.musteri_sozlugu(), belge_adi, gerekce)
+        self._itp_tutarli(yeni)
+        olay = ("itp_musteri_bagla" if eski.get("musteri_id") is None
+                else "itp_musteri_yeniden_bagla")
+        try:
+            itp_musteri_bagla_yaz(self._c, self._ids["itp"][j], yeni, surum, kart, self._kim(),
+                                  self.kaynak, olay, f"{eski['no']} Rev.{eski['rev']}",
+                                  gerekce.strip())
+        finally:
+            self.yeniden_yukle()   # başarıda yeni hal; hatada (geri alındı) güncel hal
 
     # ── Şartname kütüphanesi (Plan 5b) ───────────────────────────────
     def get_sartname(self):         return self._data["sartname"]

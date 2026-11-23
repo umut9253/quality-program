@@ -6,7 +6,8 @@
 "use strict";
 var _YAPI = "38168058d0ded46903b0a0996107d45e";
 
-var BOLUM_ADI = { ana: "Ana Sayfa", wps: "WPS", pqr: "PQR", std: "Standartlar", cert: "Sertifikalar" };
+var BOLUM_ADI = { ana: "Ana Sayfa", wps: "WPS", pqr: "PQR", std: "Standartlar", cert: "Sertifikalar",
+  itp: "ITP / Kalite Planı" };
 var SEKME_BOLUM = { 1: "wps", 2: "pqr", 3: "std", 4: "cert" };   // ozet.SEKME ile aynı indeksler
 var SEVIYE_ADI = { kritik: "Kritik", uyari: "Uyarı", bilgi: "Bilgi" };
 var STD_DURUM = { guncel: ["Güncel", "iyi"], guncelleme: ["Yeni sürüm var", "dikkatli"],
@@ -455,6 +456,193 @@ function kayitSil(bolum, k) {
   });
 }
 
+/* ── ITP / Kalite Planı: salt okunur (Plan 5d-1) ─────────────── */
+var ITP_DURUM = { taslak: "dikkatli", onayli: "iyi", revize: "", bozuk: "kotu" };
+var ITP_BASLIK = [["Müşteri", "musteri"], ["Proje", "proje"], ["Sipariş No", "siparis_no"], ["Tarih", "tarih"],
+  ["IDC", "idc"], ["Hazırlayan", "hazirlayan"], ["İnceleyen", "inceleyen"], ["Onaylayan", "onaylayan"]];
+var ITP_KALEM = [["Kalem", "no"], ["PSL", "psl"], ["Kalite", "grade"], ["D (mm)", "D"], ["t (mm)", "t"],
+  ["Boy (m)", "boy_m"], ["Miktar (m)", "miktar_m"], ["Amaç", "amac"], ["Dış kaplama", "dis_kaplama"]];
+
+// V-M-14: müşterinin GÜNCEL kart adı; belgedeki ad farklıysa yanında not (belge değişmez)
+function itpMusteri(k) {
+  return k.musteri ? k.musteri + (k.musteri_belgede ? " (belgede: " + k.musteri_belgede + ")" : "") : "";
+}
+
+function itpOzetMetni(k) {
+  return [k.format, itpMusteri(k), k.proje, k.kalem_sayisi + " kalem"].filter(Boolean).join("  ·  ");
+}
+
+function itpSayfasi() {
+  return getir("/api/itp").then(function (r) {
+    var kayitlar = r.kayitlar;
+    icerik.innerHTML = "";
+    icerik.appendChild(el("h1", null, BOLUM_ADI.itp));
+    var cubuk = el("div", "arac-cubugu");
+    var ara = el("input", "arama"); ara.type = "search";
+    ara.placeholder = "Ara (doküman no, müşteri, proje, sipariş no...)"; ara.value = durum.arama.itp || "";
+    var adet = el("span", "adet");
+    cubuk.appendChild(ara); cubuk.appendChild(adet);
+    icerik.appendChild(cubuk);
+    var liste = el("div", "liste");
+    icerik.appendChild(liste);
+
+    function ciz() {
+      var q = ara.value; durum.arama.itp = q;
+      var sonuc = kayitlar.filter(function (k) {
+        return eslesir(q, [k.no, k.rev, k.musteri, k.musteri_belgede || "", k.proje, k.siparis_no]);
+      });
+      adet.textContent = sonuc.length + " / " + kayitlar.length + " kayıt";
+      var parca = document.createDocumentFragment();
+      sonuc.forEach(function (k) {
+        var s = el("button", "kayit");
+        s.appendChild(el("span", "no", (k.no || "—") + "  Rev. " + k.rev));
+        s.appendChild(el("span", "ozet", itpOzetMetni(k)));
+        s.appendChild(el("span", "rozet " + (ITP_DURUM[k.durum] || ""), k.durum_metni));
+        s.onclick = function () { itpDetay(k); };
+        parca.appendChild(s);
+      });
+      liste.innerHTML = ""; liste.appendChild(parca);
+    }
+    var zaman;
+    ara.addEventListener("input", function () { clearTimeout(zaman); zaman = setTimeout(ciz, 120); });
+    ciz();
+  });
+}
+
+function itpAlan(dl, ad, deger) {
+  if (deger === "" || deger === null || deger === undefined) return;
+  var satir = el("div", "alan");
+  satir.appendChild(el("dt", null, ad));
+  satir.appendChild(el("dd", null, String(deger)));
+  dl.appendChild(satir);
+}
+
+function itpTablo(basliklar, satirlar) {
+  var sar = el("div", "itp-tablo-sar"), tablo = el("table", "itp-tablo");
+  var ust = el("tr");
+  basliklar.forEach(function (b) { ust.appendChild(el("th", null, b)); });
+  tablo.appendChild(ust);
+  satirlar.forEach(function (s) {
+    var tr = el("tr");
+    s.forEach(function (h) { tr.appendChild(el("td", null, h === null || h === undefined ? "" : String(h))); });
+    tablo.appendChild(tr);
+  });
+  sar.appendChild(tablo);
+  return sar;
+}
+
+function itpSatir(s) {
+  var kart = el("div", "itp-satir" + (s.uygulanmaz ? " soluk" : ""));
+  var ust = el("div", "itp-satir-ust");
+  if (s.isaret) ust.appendChild(el("span", "itp-isaret", s.isaret));
+  if (s.no) ust.appendChild(el("span", "itp-no", s.no));
+  ust.appendChild(el("span", "itp-ad", s.karakteristik || s.aktivite || "—"));
+  kart.appendChild(ust);
+  if (s.aktivite && s.karakteristik) kart.appendChild(el("div", "itp-aktivite", s.aktivite));
+  if (s.uygulanmaz) kart.appendChild(el("div", "itp-uygulanmaz", "Uygulanmaz: " + s.uygulanmaz));
+  s.kabul.forEach(function (p) {
+    if (p.tur === "tablo") kart.appendChild(itpTablo(p.basliklar, p.satirlar));
+    else kart.appendChild(el("p", p.tur === "elle" ? "itp-elle" : "itp-metin",
+      p.tur === "elle" ? "ELLE GİRİLECEK: " + p.metin : p.metin));
+  });
+  var kunye = [["Frekans", s.frekans], ["Sorumlu", s.sorumlu], ["Kayıt", s.kayit], ["Referans", s.spec],
+    ["Denetim", s.denetim.filter(Boolean).join(" / ")]]
+    .filter(function (x) { return x[1]; })
+    .map(function (x) { return x[0] + ": " + x[1]; }).join("  ·  ");
+  if (kunye) kart.appendChild(el("div", "itp-kunye", kunye));
+  s.izler.forEach(function (iz) { kart.appendChild(el("div", "itp-iz", iz)); });
+  return kart;
+}
+
+function itpOnizleme(g, d) {
+  g.appendChild(el("h3", "itp-bolum", "Önizleme"));
+  if (!d.onizleme) {
+    var hata = el("div", "hata-kutu");
+    hata.appendChild(el("h2", null, "Önizleme oluşturulamadı"));
+    hata.appendChild(el("p", null, d.onizleme_hatasi || "Bilinmeyen neden."));
+    g.appendChild(hata);
+    return;
+  }
+  var o = d.onizleme;
+  if (o.notlar.length) {
+    var notlar = el("div", "itp-notlar");
+    notlar.appendChild(el("b", null, "Notlar (" + o.notlar.length + ")"));
+    o.notlar.forEach(function (n) { notlar.appendChild(el("div", null, n.tur_adi + ": " + n.metin)); });
+    g.appendChild(notlar);
+  }
+  if (o.elle.length) g.appendChild(el("div", "itp-elle", "ELLE GİRİLECEK alanlar: " + o.elle.join("; ")));
+  o.bolumler.forEach(function (b) {
+    g.appendChild(el("h3", "itp-bolum", b.no + ") " + b.baslik));
+    b.satirlar.forEach(function (s) { g.appendChild(itpSatir(s)); });
+  });
+}
+
+function itpExcelIndir(k, dugme, mesaj) {
+  if (window.Erisim) {   // APK: dosya indirme köprüsü henüz yok (V-5d1-6)
+    mesaj.textContent = "Excel indirme uygulama içinde henüz yok. Tabletin tarayıcısında https://" +
+      location.host + " adresini açıp oradan indirin.";
+    return;
+  }
+  dugme.disabled = true; mesaj.textContent = "Excel hazırlanıyor…";
+  fetch("/api/itp/" + k._id + "/excel", { headers: { "Authorization": "Bearer " + depo("jeton") }, cache: "no-store" })
+    .then(function (r) {
+      if (r.status === 401) { oturumKapandi(); throw { tur: "oturum" }; }
+      if (!r.ok) return r.json().then(function (v) { throw { mesaj: v.hata }; }, function () { throw {}; });
+      var ad = (/filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") || "") || [])[1] || "ITP.xlsx";
+      return r.blob().then(function (b) {
+        var adres = URL.createObjectURL(b);
+        var a = el("a"); a.href = adres; a.download = ad;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { URL.revokeObjectURL(adres); }, 10000);
+        mesaj.textContent = "İndirildi: " + ad;
+      });
+    }, function () { throw { mesaj: "Sunucuya ulaşılamıyor; dosya indirilemedi." }; })
+    .then(null, function (h) { if (h.tur !== "oturum") mesaj.textContent = h.mesaj || "Excel indirilemedi."; })
+    .then(function () { dugme.disabled = false; });
+}
+
+function itpDetay(k) {
+  paneliAc(k.no + "  Rev. " + k.rev, el("div", "yukleniyor", "Yükleniyor…"));
+  getir("/api/itp/" + k._id).then(function (d) {
+    var g = el("div");
+    var mesaj = el("p", "form-mesaj");
+    if (d.indirebilir) {
+      var islem = el("div", "islem-cubugu");
+      var indir = el("button", "birincil", "Excel indir");
+      if (d.excel) indir.onclick = function () { itpExcelIndir(d, indir, mesaj); };
+      else {
+        indir.disabled = true;
+        mesaj.textContent = "Bu taslak henüz Excel'e aktarılmamış; tabletten yalnız müşteriye giden son aktarım indirilir.";
+      }
+      islem.appendChild(indir);
+      g.appendChild(islem);
+    }
+    g.appendChild(mesaj);
+    var dl = el("dl");
+    var ust = el("div", "alan");
+    ust.appendChild(el("dt", null, "Durum"));
+    var dd = el("dd"); dd.appendChild(el("span", "rozet " + (ITP_DURUM[d.durum] || ""), d.durum_metni));
+    ust.appendChild(dd); dl.appendChild(ust);
+    itpAlan(dl, "Belge", d.format + " (" + d.sablon + ")");
+    ITP_BASLIK.forEach(function (a) { itpAlan(dl, a[0], a[1] === "musteri" ? itpMusteri(d) : d.baslik[a[1]]); });
+    itpAlan(dl, "Şartnameler", d.sartnameler);
+    g.appendChild(dl);
+    g.appendChild(el("h3", "itp-bolum", "Kalemler"));
+    g.appendChild(itpTablo(ITP_KALEM.map(function (a) { return a[0]; }), d.kalemler.map(function (kalem) {
+      var k = kalem && typeof kalem === "object" ? kalem : {};   // bozuk kalem paneli dondurmasın
+      return ITP_KALEM.map(function (a) { return k[a[1]]; });
+    })));
+    itpOnizleme(g, d);
+    paneliAc(d.no + "  Rev. " + d.rev, g);
+  }).then(null, function (h) {   // onFulfilled içindeki DOM hataları da buraya düşer
+    if (h && h.tur === "oturum") return;
+    var kutu = el("div", "hata-kutu");
+    kutu.appendChild(el("h2", null, "Kayıt açılamadı"));
+    kutu.appendChild(el("p", null, h && h.tur === "ag" ? "Sunucuya ulaşılamıyor." : (h && h.mesaj) || "Sunucu hatası."));
+    paneliAc(k.no + "  Rev. " + k.rev, kutu);
+  });
+}
+
 /* ── gezinme ─────────────────────────────────────────────────── */
 function git(bolum) { location.hash = "#" + bolum; }
 function goster() {
@@ -470,7 +658,9 @@ function goster() {
   icerik.innerHTML = ""; icerik.appendChild(el("div", "yukleniyor", "Yükleniyor…"));
   var hazir = durum.etiketler ? Promise.resolve()
     : getir("/api/etiketler").then(function (e) { durum.etiketler = e; });
-  hazir.then(function () { return bolum === "ana" ? anaSayfa() : listeSayfasi(bolum); })
+  hazir.then(function () {
+    return bolum === "ana" ? anaSayfa() : bolum === "itp" ? itpSayfasi() : listeSayfasi(bolum);
+  })
     .then(function () {
       document.getElementById("baglanti").textContent = "Bağlı: " + location.host + "  ·  " +
         new Date().toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });

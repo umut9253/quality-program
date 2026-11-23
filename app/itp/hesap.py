@@ -40,6 +40,16 @@ class Ovallik:
     atif: str = ""
 
 
+_YUVARLAMA_SINIRI = 1e22      # üstünde Decimal.quantize (28 basamak) InvalidOperation verir
+
+
+def _yuvarlanabilir(x):
+    """Sonsuz / NaN / aşırı büyük sayı yuvarlanmaz: anlaşılır ValueError (Antigravity 5d1-VK
+    BULGU-07/15); ekranda HATALAR, tablette ValueError kolu yakalar. Normal sonuçlar değişmez."""
+    if not abs(x) < _YUVARLAMA_SINIRI:       # NaN için de True
+        raise ValueError(_("Sayı sonsuz, geçersiz ya da çok büyük; yuvarlanamaz ({x}).").format(x=x))
+
+
 def excel_round(x, basamak=2):
     """Excel ROUND gibi: yarım değer sıfırdan uzağa (Python round() bankacı yuvarlaması yapar).
 
@@ -47,6 +57,7 @@ def excel_round(x, basamak=2):
     Annex B Rule A (yarımda çifte yuvarlama) ister. Burada tolerans sınırları
     Database.xlsx ile birebir tutsun diye Excel davranışı kullanılır.
     """
+    _yuvarlanabilir(x)
     # Excel 15 anlamlı basamakla çalışır; aynı gösterimden yuvarlanır
     return float(Decimal(f"{x:.15g}").quantize(Decimal(1).scaleb(-basamak),
                                                rounding=ROUND_HALF_UP))
@@ -188,6 +199,16 @@ def hidrostatik_basinc(amac, D, t, smys, grade):
     return p_hesap, Deger(p, "", k.atif)
 
 
+def basinc_yuvarla(p_bar):
+    """Test basıncını YAZIM için en yakın 0,1 MPa'ya (10.2.6.4) yuvarlar: bar cinsinden tam sayı
+    adım. Yarımda çifte (ISO 80000-1 Kural A, API 5L 4.2). Yalnız gösterimde kullanılır; hesap
+    değerleri (hidrostatik_basinc, BoruSonucu) yuvarlanmaz."""
+    _yuvarlanabilir(p_bar)
+    adim = Decimal(str(API.PARAMETRELER["hidro_yuvarlama_mpa"])) * 10
+    return float((Decimal(f"{p_bar:.15g}") / adim).quantize(Decimal(1), rounding=ROUND_HALF_EVEN)
+                 * adim) + 0.0           # -0.0 → 0.0
+
+
 def pm(D, t):
     """Boru birim kütlesi kg/m. YUVARLANMAZ: kaplama Pm aralık sınırları gerçek ölçülere denk gelir."""
     return API.PARAMETRELER["pm_katsayi"] * t * (D - t)
@@ -312,6 +333,24 @@ def mandrel(D, t, grade):
     metin = (f"t > {t_maks:g} mm: tam kalınlık numunesi {tam} mm; "
              f"azaltılmış kalınlık numunesi (t = {t_maks:g} mm) {azaltilmis} mm")
     return Mandrel(tam, azaltilmis, eps, aciklik(tam, t), aciklik(azaltilmis, t_maks), metin, atif)
+
+
+# V-K-13 (2026-11-17): program kararı (API 5L parametresi DEĞİL): hesaplanan mandrel çapı boru dış
+# çapının bu katını KESİN aşarsa kullanıcıya sorulur. Tek tanım; yer_tutucu.py da bunu kullanır.
+MANDREL_SORU_KATSAYISI = 2
+
+
+def mandrel_esigi(D):
+    """Mandrel sorusunun eşiği: D × MANDREL_SORU_KATSAYISI (bu değerin kendisi soru gerektirmez)."""
+    return D * MANDREL_SORU_KATSAYISI
+
+
+def mandrel_supheli(D, m):
+    """V-K-2b/V-K-13: yazılacak mandrel çapı (tam ya da azaltılmış kalınlık) boru dış çapının
+    iki katını aşıyor mu? D/t çok küçükken Denklem (5) gerçekçi olmayan değer verir; kullanıcıya
+    sorulur."""
+    e = mandrel_esigi(D)
+    return m.agb_mm > e or (m.agb_azaltilmis_mm or 0) > e
 
 
 def lot(psl, D):

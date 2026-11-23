@@ -35,6 +35,7 @@ ATIF = {'CAP': 'Table 10',
  'CVN_ALT_BOY': '9.8.1.1',
  'CVN_TEKIL': '9.8.1.2',
  'BUKME_GERINIM': 'Table 23',
+ 'HIDRO_YUVARLAMA': '10.2.6.4',
  'MANDREL': '10.2.4.6.2 Equation (5)',
  'BUKME_ACIKLIK': 'Figure 9',
  'LOT_PSL2': 'Table 18 No. 3-5',
@@ -51,7 +52,7 @@ PARAMETRELER = {k: None for k in (
     'bead_dis_uc_bolge_mm', 'rt_rm_d_min_mm', 'kimya_t_maks_mm', 'pm_katsayi',
     'cvn_tekil_oran', 'cvn_sicaklik_c', 'bukme_t_maks_mm', 'bukme_aciklik_pay_mm',
     'kutle_kalem_t', 'uzama_numune_genislik_mm', 'uzama_axc_maks_mm2',
-    'uzama_af_katsayi', 'uzama_af_axc_us', 'uzama_af_u_us', 'mandrel_katsayi',
+    'uzama_af_katsayi', 'uzama_af_axc_us', 'uzama_af_u_us', 'hidro_yuvarlama_mpa', 'mandrel_katsayi',
     'kutle_kalem_eksi_yuzde')}
 
 # grade → kalite grubu

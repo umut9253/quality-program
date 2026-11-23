@@ -7,14 +7,17 @@ Kaynak / kaplama / boru üretiminde kalite birimleri için masaüstü uygulamas�
 
 ## Ekran görüntüleri
 
-*Kurgusal örnek verilerle / with fictional sample data.*
+*With fictional sample data / Kurgusal örnek verilerle.*
 
-![Ana sayfa — koyu tema](docs/ekran/01-ana-sayfa.png)
+![Home — dark theme](docs/ekran/01-home-dark.png)
 
 | | |
 | --- | --- |
-| ![Ana sayfa — açık tema](docs/ekran/01-ana-sayfa-acik-tema.png) | ![WPS yönetimi](docs/ekran/02-wps.png) |
-| ![Standart takibi](docs/ekran/04-standartlar.png) | ![Sertifika takibi](docs/ekran/05-sertifikalar-acik-tema.png) |
+| ![Home — light theme](docs/ekran/01-home-light.png) | ![WPS management](docs/ekran/02-wps.png) |
+| ![Standards tracking](docs/ekran/03-standards.png) | ![Certificate tracking](docs/ekran/04-certificates.png) |
+| ![ITP / quality plan order](docs/ekran/05-itp-order.png) | ![Specification library](docs/ekran/06-specifications.png) |
+
+![Customer list](docs/ekran/07-customers.png)
 
 ## Ne yapar
 

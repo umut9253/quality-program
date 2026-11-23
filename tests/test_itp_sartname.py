@@ -141,8 +141,8 @@ def test_yeni_rev_taslaktan_ve_kilitliden():
 
 def test_kopyala():
     y = S.yururluge_al(taslak())
-    k = S.kopyala([y], y, "KURUM_A Boru Şartnamesi")
-    assert k["ad"] == "KURUM_A Boru Şartnamesi" and k["kurum"] == "KURUM_B"
+    k = S.kopyala([y], y, "KURUM_AŞ Boru Şartnamesi")
+    assert k["ad"] == "KURUM_AŞ Boru Şartnamesi" and k["kurum"] == "KURUM_B"
     assert k["durum"] == S.TASLAK and k["rev"] == "0" and k["rev_sira"] == 0
     assert k["maddeler"] == y["maddeler"]
     with pytest.raises(S.SartnameHatasi, match="zaten var"):

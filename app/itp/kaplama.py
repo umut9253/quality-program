@@ -17,6 +17,23 @@ def min_kalinlik(sinif, kalinlik_sinifi, pm):
     return Deger(s[7], s[8], ATIF_KALINLIK)
 
 
+def toplam_kalinlik(kalem, pm):
+    """(min toplam kalınlık mm, sipariş değeri mi). Eski kayıt: kalınlık sınıfından (Tablo 2).
+    mm girilmişse o değer; Tablo 2 sınıf 1 değerine eşit değilse dayanağı sipariştir."""
+    if kalem.kaplama_kalinligi is None:
+        return min_kalinlik(kalem.kaplama_sinifi, kalem.kalinlik_sinifi, pm).deger, False
+    alt = min_kalinlik(kalem.kaplama_sinifi, 1, pm).deger
+    return kalem.kaplama_kalinligi, kalem.kaplama_kalinligi != alt
+
+
+def sinif1_alti(kalem, pm):
+    """Girilen mm, Tablo 2 sınıf 1 (en düşük) değerinin altındaysa o değer; değilse None."""
+    if kalem.kaplama_kalinligi is None:
+        return None
+    alt = min_kalinlik(kalem.kaplama_sinifi, 1, pm).deger
+    return alt if kalem.kaplama_kalinligi < alt else None
+
+
 def kriterler(standart, sinif):
     """Standart + sınıfa uyan kriter satırları, kaynak sırasıyla ('tümü' her sınıfa dahil)."""
     return [r for r in KAP.KRITERLER if r[0] == standart and r[1] in (sinif, "tümü")]

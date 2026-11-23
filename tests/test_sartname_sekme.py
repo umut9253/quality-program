@@ -90,10 +90,10 @@ def sec(s, kurum, ad=None):
 
 def test_liste_siralama_ve_sutunlar(app, db):
     ekle(db, "KURUM_C", "KURUM_C Genel")
-    ekle(db, "KURUM_A", "KURUM_A Şartnamesi", tur="ozel", no="TS-1")
+    ekle(db, "KURUM_AŞ", "KURUM_AŞ Şartnamesi", tur="ozel", no="TS-1")
     ekle(db, "KURUM_B", "KURUM_B Genel Şartname")
     s, _ = sekme(db)
-    assert satirlar(s) == [("KURUM_A", "KURUM_A Şartnamesi", "Özel teknik", "TS-1", "0", "Taslak"),
+    assert satirlar(s) == [("KURUM_AŞ", "KURUM_AŞ Şartnamesi", "Özel teknik", "TS-1", "0", "Taslak"),
                            ("KURUM_B", "KURUM_B Genel Şartname", "Genel", "", "0", "Taslak"),
                            ("KURUM_C", "KURUM_C Genel", "Genel", "", "0", "Taslak")]
 
@@ -258,13 +258,13 @@ def test_kilitli_sil_gerekce_ister(app, db):
 def test_klasoru_ac(app, db, tmp_path):
     ekle(db)
     ekle(db, "KURUM_C", "KURUM_C Genel", kaynak_klasor=str(tmp_path / "yok"))
-    ekle(db, "KURUM_A", "KURUM_A Şartnamesi", kaynak_klasor=str(tmp_path))
+    ekle(db, "KURUM_AŞ", "KURUM_AŞ Şartnamesi", kaynak_klasor=str(tmp_path))
     s, c = sekme(db)
     s.klasoru_ac(sec(s, "KURUM_B"))
     assert c.mesajlar[-1][0] == "bilgi" and c.acilan == []
     s.klasoru_ac(sec(s, "KURUM_C"))
     assert c.mesajlar[-1][0] == "hata" and "bulunamadı" in c.mesajlar[-1][2] and c.acilan == []
-    s.klasoru_ac(sec(s, "KURUM_A"))
+    s.klasoru_ac(sec(s, "KURUM_AŞ"))
     assert c.acilan == [str(tmp_path)]
     assert s.btn_klasor.isEnabled()
 

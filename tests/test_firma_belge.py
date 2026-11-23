@@ -36,13 +36,13 @@ def test_itp_markalama_firma_adiyla():
 
 
 def test_kp_markalama_firma_adiyla():
-    d = olustur("kp_ciplak", O.KURUM_A_BASLIK, O.KURUM_A, firma=FIRMA)
+    d = olustur("kp_ciplak", O.KURUM_AS_BASLIK, O.KURUM_AS, firma=FIRMA)
     assert any(f"(Ş.1 Madde 11.2.1): {FIRMA}, API Spec 5L" in x for x in metinler(d))
 
 
 def test_eski_goruntu_okunur():
     """Şema 6 öncesi kilitli belge: Denetim'de "firma_eski", Dokuman'da firma yok."""
-    d = olustur("kp_ciplak", O.KURUM_A_BASLIK, O.KURUM_A, firma=FIRMA)
+    d = olustur("kp_ciplak", O.KURUM_AS_BASLIK, O.KURUM_AS, firma=FIRMA)
     g = goruntu.yaz(d)
     del g["firma"]
     for b in g["bolumler"]:

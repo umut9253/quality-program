@@ -40,7 +40,7 @@ main.py
 | `app/itp/yer_tutucu.py` | ITP: şablon yer tutucuları, blokları ve üreticileri; `sayi` biçimleme, `grupla` (karar C). Sayıları Plan 1'den alır, standart sayısı yazmaz. |
 | `app/itp/olustur.py` | ITP: `olustur(sablon, baslik, kalemler, *, firma)` kurulum motoru (`{firma}` belge geneli yer tutucu); satır/bölüm koşulları (`dis_kaplama`, `ic_kaplama`, `psl`); hesap hataları kalem no ile (`EslesmeHatasi`), şablon hataları şablon yeriyle (`SablonHatasi`). |
 | `app/itp/sablon/` | ITP: Python veri şablonları — `itp_en.py` (ITP EN), `kp_ciplak.py` (KP çıplak boru TR), `kp_kaplama.py` (KP kaplama TR); yalnız standart değerleri taşır. |
-| `app/itp/excel.py` | ITP: `excel_yaz(dokuman, yol, firma)` — ITP (EN, KURUM_C düzeni, 2 sayfa; kabul G:N 8 alt sütun, 18 sütun; logo A1:B1) ve KP (TR, KURUM_A KP düzeni, kabul D:K 8 alt sütun, 14 sütun, 3rd party varsa 15; logo A1:B3) Excel yazıcısı. |
+| `app/itp/excel.py` | ITP: `excel_yaz(dokuman, yol, firma)` — ITP (EN, KURUM_C düzeni, 2 sayfa; kabul G:N 8 alt sütun, 18 sütun; logo A1:B1) ve KP (TR, KURUM_AŞ KP düzeni, kabul D:K 8 alt sütun, 14 sütun, 3rd party varsa 15; logo A1:B3) Excel yazıcısı. |
 | `app/itp/kabul_izgara.py` | ITP: kabul parçaları → Excel ızgara satırları (`izgara`, `dagit`; 8 alt sütun). Saf düzen, openpyxl'siz (2026-11-03). |
 | `app/dil.py` | Arayüz dili (Qt'siz): `_` (çevir), `N_` (modül sabitini işaretle; kullanımda `_`), `deger` (veritabanında Türkçe duran seçmeli değerin gösterimi), `ayarla` / `etkin`. Süreç geneli tek dil; masaüstü kullanıcının dilini (`kullanicilar.dil`, şema 7) etkinleştirir, tablet sunucusu Türkçe kalır. |
 | `app/dil_en.py` | İngilizce katalog: Türkçe kaynak metin → İngilizce. Eksik girdi `tests/test_dil_katalog.py`'de yakalanır. |

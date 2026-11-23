@@ -4,23 +4,35 @@
 
 Kayıt (veritabanı `itp` bölümü, JSON): no, rev, rev_sira, durum, baslik, sablon, kalemler,
 onek_duzelt, siparis_ozel (5c), son_aktarim, goruntu, onay; isteğe bağlı sartnameler (5c-1:
-[{"id": şartname kayıt id, "gruplar": [grup id]}], eksik = []).
+[{"id": şartname kayıt id, "gruplar": [grup id]}], eksik = []) ve musteri_id (2026-11-17: müşteri
+kartı kayıt id'si; eksik = eski kayıt) ve musteri_ozel_ad (V-M-31, 2026-11-20: kullanıcının AÇIKÇA
+girdiği, kart adından farklı belge adı, ör. "KURUM_B / ABC İNŞAAT"; eksik = özel değil, belge adı kartı
+izler). baslik.musteri = BELGEDEKİ ad: taslakta özel ad varsa o, yoksa kartın adı; kilitlide donmuştur.
 - siparis_ozel (5c-1): {"kontrol", "sutun", "metin": {tr, en}, "kaynak": "siparis", "madde"}; madde
   None = hücre kararı (çakışma cevabı), [şartname id, madde id] = o maddenin çeviri cevabı.
+  V-K-2b mandrel cevabı: {"kontrol": "kilavuzlu_bukme", "sutun": "mandrel", "kaynak": "siparis",
+  "madde": None, "kalem": {"D", "t", "grade"}, "karar": "anlasma"|"hesap"|"deger", "deger": int|None}
+  (metin yok; uygula'ya girmez, olustur'a karar.mandrel_kararlari ile iner).
 - Durum: taslak → onayli (müşteri onayı) | revize ("Yeni rev"). Kaydetmek ve Excel'e aktarmak
   kilitlemez (K12). Kilitli kayıt düzenlenmez; Excel'i `goruntu`'dan üretilir.
 - Kilitlenen görüntü = son Excel aktarımı (müşteriye giden); hiç aktarılmamışsa o an üretilir.
 - rev_sira: aynı doküman no içinde revizyon sırası (rev metni "A"/"01" olabilir; sıra sayısal).
 """
+import collections.abc
 import dataclasses
 from datetime import date, datetime
 
 from app import kimlik
+from app.musteri import buyuk_harfle_baslat, kati_anahtar
 from app.itp import goruntu
+from app.itp.aralik import EslesmeHatasi
 from app.itp.dokuman import Baslik, Dokuman, Kalem
+from app.itp.karar import (MANDREL_SUTUN, basinc_iki_ondalik, mandrel_girdisi_gecerli,
+                           mandrel_kararlari)
 from app.itp.kontrol import KONTROLLER
 from app.itp.olustur import olustur
 from app.itp.uygula import CakismaSorusu, CeviriSorusu, UygulamaHatasi, uygula
+from app.itp.yer_tutucu import MandrelSorusu, SablonHatasi
 from app.search_utils import tr_fold
 from app.dil import _
 
@@ -34,14 +46,24 @@ class KayitHatasi(Exception):
     """Kural ihlali; mesaj kullanıcıya gösterilir."""
 
 
-def kayit_kur(sablon, baslik, kalemler, onek_duzelt=False, sartnameler=None, siparis_ozel=None):
-    return {"no": baslik.dokuman_no.strip(), "rev": baslik.rev.strip(), "rev_sira": 0,
+OZEL_AD = "musteri_ozel_ad"
+_KORU = object()
+
+
+def kayit_kur(sablon, baslik, kalemler, onek_duzelt=False, sartnameler=None, siparis_ozel=None,
+              musteri_id=None, musteri_ozel_ad=None):
+    kayit = {"no": baslik.dokuman_no.strip(), "rev": baslik.rev.strip(), "rev_sira": 0,
             "durum": TASLAK, "baslik": dataclasses.asdict(baslik), "sablon": sablon,
             "kalemler": [dataclasses.asdict(k) for k in kalemler],
             "onek_duzelt": bool(onek_duzelt), "siparis_ozel": list(siparis_ozel or []),
             "sartnameler": list(sartnameler or []),
             "son_aktarim": None,
             "goruntu": None, "onay": None}
+    if musteri_id is not None:   # isteğe bağlı üst alan: eski kayıtlarda yok
+        kayit["musteri_id"] = musteri_id
+    if musteri_ozel_ad:          # V-M-31: yalnız kullanıcı kart adından farklı ad girdiyse
+        kayit[OZEL_AD] = musteri_ozel_ad
+    return kayit
 
 
 def kilitli(veri):
@@ -49,11 +71,15 @@ def kilitli(veri):
 
 
 def girdileri_guncelle(veri, sablon, baslik, kalemler, onek_duzelt, sartnameler=None,
-                       siparis_ozel=None):
-    """sartnameler / siparis_ozel None: kayıttaki korunur (5c-2 ekranı verir)."""
+                       siparis_ozel=None, musteri_id=None, musteri_ozel_ad=_KORU):
+    """sartnameler / siparis_ozel / musteri_id None: kayıttaki korunur (5c-2 ekranı verir).
+    musteri_ozel_ad verilmezse kayıttaki korunur; None / "" verilirse kalkar (belge adı kartı izler)."""
     if kilitli(veri):
         raise KayitHatasi(_("Kayıt kilitli; düzenlenemez. Değişiklik için yeni rev açın."))
-    yeni = kayit_kur(sablon, baslik, kalemler, onek_duzelt)
+    yeni = kayit_kur(sablon, baslik, kalemler, onek_duzelt,
+                     musteri_id=veri.get("musteri_id") if musteri_id is None else musteri_id,
+                     musteri_ozel_ad=(veri.get(OZEL_AD) if musteri_ozel_ad is _KORU
+                                      else musteri_ozel_ad))
     for alan in ("rev_sira", "son_aktarim"):
         yeni[alan] = veri[alan]
     yeni["siparis_ozel"] = veri["siparis_ozel"] if siparis_ozel is None else list(siparis_ozel)
@@ -85,6 +111,179 @@ def tutarlilik_kontrol(veri):
         raise KayitHatasi(_("Onaylı revizyonda onay bilgisi yok."))
     _secim_kontrol(veri.get("sartnameler", []))
     _siparis_ozel_kontrol(veri["siparis_ozel"])
+    kid = veri.get("musteri_id")
+    if kid is not None and not _tam_sayi(kid):
+        raise KayitHatasi(_("Müşteri kimliği tam sayı olmalı."))
+    if OZEL_AD in veri:
+        ozel = veri[OZEL_AD]
+        if not (isinstance(ozel, str) and ozel.strip()):
+            raise KayitHatasi(_("Belgedeki müşteri adı (özel ad) boş olmayan bir metin olmalı."))
+        if kid is None:
+            raise KayitHatasi(_("Belgedeki özel müşteri adı yalnız müşteri bağlantısıyla birlikte "
+                                "saklanır."))
+
+
+def belge_adi_ayir(girilen, kart_adi):
+    """V-M-31: kullanıcının "Belgede müşteri adı ne yazsın?" cevabı. Boşluklar sadeleşir, her kelime
+    büyük harfle başlar (`musteri.buyuk_harfle_baslat`, 2026-11-22); boş olamaz. Döner: (belge adı,
+    özel ad | None): kart adından yalnız GERÇEK büyük/küçük harf çiftiyle (I↔ı, İ↔i; V-M-32
+    2026-11-22 KATI karar, `musteri.kati_anahtar`) ya da hiç ayrılmıyorsa özel değildir (None; belge
+    adı kartı izler, belgeye KART ADI yazılır). I/İ farkı ("DİŞ" / "DIŞ") özel ad sayılır."""
+    if not isinstance(girilen, str):
+        raise KayitHatasi(_("Belgedeki müşteri adı metin olmalı."))
+    ad = buyuk_harfle_baslat(girilen)    # 2026-11-22: her kelime büyük harfle başlar
+    if not ad:
+        raise KayitHatasi(_("Belgedeki müşteri adı boş olamaz."))
+    if kati_anahtar(ad) == kati_anahtar(kart_adi):
+        return kart_adi, None
+    return ad, ad
+
+
+def belge_adi(veri, kart):
+    """Taslakta belgeye yazılacak ad: özel ad varsa o, yoksa kartın (güncel) adı."""
+    return veri.get(OZEL_AD) or kart["ad"]
+
+
+def _kart_bul(veri, musteriler):
+    kid = veri.get("musteri_id")
+    if kid is None:
+        raise KayitHatasi(_("Müşteri seçilmedi. Önce müşteri listesine ekleyin, sonra seçin."))
+    if not isinstance(kid, collections.abc.Hashable):
+        raise KayitHatasi(_("Kayıt bozuk: müşteri bağlantısı okunamıyor."))
+    kart = musteriler.get(kid)
+    if kart is None:
+        raise KayitHatasi(_("Seçilen müşteri listede yok (silinmiş olabilir); müşteriyi yeniden seçin."))
+    return kart
+
+
+def _aktif_kart(veri, musteriler):
+    """Karta bağlı, aktif olmalı (V-M-5: müşterisiz kayıt; V-M-9: pasif müşteri)."""
+    kart = _kart_bul(veri, musteriler)
+    if kart.get("durum") == "pasif":
+        raise KayitHatasi(_("Müşteri '{ad}' pasif; önce müşteri listesinden etkinleştirin.").format(
+            ad=kart["ad"]))
+    return kart
+
+
+def musteri_adini_esitle(veri, musteriler):
+    """Kilitli kayıttan türeyen taslak (kopya, yeni rev) kartın GÜNCEL adını alır (Y-1): kilitli
+    kayıtta ad kopyası donmuştur, kart adı sonradan düzeltilmiş / kart birleştirilmiş olabilir.
+    Müşterisiz kayıt, kartı olmayan bağlantı ve pasif müşteri için anlaşılır KayitHatasi
+    (V-M-5, V-M-9: bu kayıttan kopya / yeni rev açılamaz)."""
+    kart = _aktif_kart(veri, musteriler)
+    return dict(veri, baslik=dict(veri["baslik"], musteri=belge_adi(veri, kart)))   # V-M-31
+
+
+def musteri_baglantisi_kontrol(veri):
+    """Kayıt açılırken (C, 2026-11-20): müşteri bağlantısı sözlükte aranabilir mi? Hashlenemeyen
+    `musteri_id` (elle bozulmuş kayıt) aramada TypeError verirdi; anlaşılır KayitHatasi."""
+    if not isinstance(veri.get("musteri_id"), collections.abc.Hashable):
+        raise KayitHatasi(_("Kayıt bozuk: müşteri bağlantısı okunamıyor."))
+
+
+def musteri_gorunen(veri, musteriler):
+    """V-M-14 (2026-11-20): ekranda (ITP listesi, kayıt ekranı, tablet) görünen müşteri adı =
+    müşteri kartının GÜNCEL adı (`musteri_id` → kart). Döner: (ad, belgede) ; belgede = kayıttaki ad
+    kopyası güncel addan FARKLIysa o kopya (kilitli belgede ad birleştirme / ad düzeltmesinden sonra
+    eski kalır; S4), değilse None. Kart yoksa (müşterisiz kayıt, silinmiş kart) kayıttaki ad gösterilir.
+    Kayıta, belgeye ya da görüntüye DOKUNMAZ. musteriler: id → kart (yalnız "ad" okunur)."""
+    eski = veri["baslik"].get("musteri", "")
+    kart = musteriler.get(veri.get("musteri_id"))
+    if not isinstance(kart, dict) or not isinstance(kart.get("ad"), str) or kart["ad"] == eski:
+        return eski, None
+    return kart["ad"], eski
+
+
+def musteri_metni(veri, musteriler):
+    """`musteri_gorunen` tek metin olarak: "<kart adı> (belgede: <belge adı>)" ya da yalnız ad
+    (V-M-14, V-M-31: taslakta özel belge adı da). V-M-28: belgedeki ad boşsa (müşterisiz onaylanıp
+    O-2 ile sonradan bağlanan kayıt) "<kart adı> (belgede müşteri adı boş)". V-M-40 (2026-11-20):
+    bağlarken sorulan sonraki revizyon adı (`musteri_ozel_ad`) varsa, yalnız belgede ad boşken,
+    "<kart adı> (belgede müşteri adı boş; sonraki rev: <ad>)". Yalnız masaüstü metnidir; tablet
+    (`musteri_gorunen`) bu belge dışı bilgiyi taşımaz."""
+    ad, belgede = musteri_gorunen(veri, musteriler)
+    if belgede is None:
+        return ad
+    if not (isinstance(belgede, str) and belgede.strip()):
+        sonraki = veri.get(OZEL_AD)
+        if isinstance(sonraki, str) and sonraki.strip():
+            return _("{ad} (belgede müşteri adı boş; sonraki rev: {sonraki})").format(
+                ad=ad, sonraki=sonraki)
+        return _("{ad} (belgede müşteri adı boş)").format(ad=ad)
+    return _("{ad} (belgede: {eski})").format(ad=ad, eski=belgede)
+
+
+def _kart_ara(veri, musteriler):
+    """Kart sözlüğünde güvenli arama: hashlenemeyen (bozuk) id ya da adı metin olmayan kart → None."""
+    kid = veri.get("musteri_id")
+    if musteriler is None or not isinstance(kid, collections.abc.Hashable):
+        return None
+    kart = musteriler.get(kid)
+    return kart if isinstance(kart, dict) and isinstance(kart.get("ad"), str) else None
+
+
+def iki_ondalik_adi(veri, musteriler):
+    """V-K-1 / S1 KURUM_AŞ kuralının baktığı müşteri adı (V-M-31, 2026-11-20): belge adı serbestleşti
+    ("KURUM_B / …"), bu yüzden müşterinin kimliği olan KART adı; kart bulunamazsa (müşterisiz eski kayıt,
+    kart listesi verilmemiş, bozuk bağlantı) belgedeki ad (eski davranış). Özel ad yokken ikisi aynıdır."""
+    kart = _kart_ara(veri, musteriler)
+    return kart["ad"] if kart is not None else veri["baslik"].get("musteri", "")
+
+
+def _belgede_ad_bos(veri):
+    ad = veri["baslik"].get("musteri", "") if isinstance(veri.get("baslik"), dict) else ""
+    return not (isinstance(ad, str) and ad.strip())
+
+
+def musteri_baglanabilir(veri):
+    """«Müşteri bağla…» bu kayda uygulanabilir mi: kilitli ve ya bağlantısız (O-2) ya da belgede
+    müşteri adı boş (O-2 ile bağlanmış; O-2b yeniden bağlama)."""
+    return kilitli(veri) and (veri.get("musteri_id") is None or _belgede_ad_bos(veri))
+
+
+def musteri_bagla(veri, kart_id, musteriler, belge_adi, gerekce):
+    """O-2 (2026-11-20): müşteri listesinden önce onaylanmış, müşterisiz KİLİTLİ kayda yalnız
+    `musteri_id` eklenir; belge (baslik, goruntu, onay, son_aktarim) değişmez. O-2b: belgede müşteri
+    adı BOŞ olan (O-2 ile bağlanmış) kilitli kaydın bağlantısı başka aktif karta taşınabilir; belgede
+    adı DOLU kilitli kayıtta yeniden bağlama yok (yanlış kart mükerrerse birleştirme). V-M-28:
+    `belge_adi` sonraki revizyon / kopyada belgeye yazılacak ad; kart adından farklıysa
+    `musteri_ozel_ad` olarak (belge DIŞI alan) saklanır, aynıysa alan kalkar (kartı izler). V-M-29:
+    gerekçe zorunlu (güvenlik olay kaydına yazılır). Hedef kart listede ve aktif olmalı. Yetki (yalnız
+    Yönetici) ve yazma `Database.itp_musteri_bagla`'dadır. Döner: yeni kayıt (girdi değişmez)."""
+    if not kilitli(veri):
+        raise KayitHatasi(_("Müşteri bağlama yalnız onaylı / revize (kilitli) kayıt içindir; "
+                            "taslakta müşteriyi kayıt ekranından seçin."))
+    eski = veri.get("musteri_id")
+    if eski is not None and not _belgede_ad_bos(veri):
+        raise KayitHatasi(_("Belgede müşteri adı dolu olan kilitli kaydın müşteri bağlantısı "
+                            "değiştirilemez (müşteriye giden belge bu adı taşır). Kart gerçekten "
+                            "mükerrerse Müşteriler penceresindeki «Birleştir…» ile birleştirin."))
+    if eski is not None and eski == kart_id:
+        raise KayitHatasi(_("Kayıt zaten bu müşteri kartına bağlı."))
+    if not (isinstance(gerekce, str) and gerekce.strip()):
+        raise KayitHatasi(_("Müşteri bağlarken gerekçe zorunludur."))
+    yeni = dict(veri, musteri_id=kart_id)
+    kart = _aktif_kart(yeni, musteriler)
+    ozel = belge_adi_ayir(belge_adi, kart["ad"])[1]
+    yeni.pop(OZEL_AD, None)
+    if ozel:
+        yeni[OZEL_AD] = ozel
+    return yeni
+
+
+def musteri_kontrol(veri, musteriler):
+    """Müşteri kuralı (2026-11-17; V-M-5 ve V-M-9: 2026-11-20): taslak kaydedilirken, ONAYLANIRKEN,
+    yeni eklenen / türetilen kayıtta. musteriler: kart id → kart kaydı. Müşterisiz (eski) kayıt
+    açılır / okunur ama bu denetimi geçemez; pasif müşterinin kaydı da geçemez (eski "zaten ona
+    bağlıysa kabul" istisnası kalktı)."""
+    kart = _aktif_kart(veri, musteriler)
+    ozel = veri.get(OZEL_AD)
+    if ozel and veri["baslik"].get("musteri") != ozel:
+        raise KayitHatasi(_("Kayıttaki müşteri adı belgedeki özel müşteri adıyla uyuşmuyor ({ad}); "
+                            "müşteriyi yeniden seçin.").format(ad=ozel))
+    if not ozel and veri["baslik"].get("musteri") != kart["ad"]:
+        raise KayitHatasi(_("Kayıttaki müşteri adı kartın adıyla uyuşmuyor ({ad}); müşteriyi "
+                            "yeniden seçin.").format(ad=kart["ad"]))
 
 
 OZEL_SUTUNLAR = ("karakteristik", "kabul", "frekans", "sorumlu", "kayit", "denetim")
@@ -106,14 +305,22 @@ def _secim_kontrol(sec):
 def _siparis_ozel_kontrol(oz):
     """5c-1: hücre kararı ("madde": None; sütun OZEL_SUTUNLAR) ya da çeviri cevabı
     ("madde": [şartname id, madde id]; sütun CEVIRI_SUTUNLARI)."""
+
+
     def gecerli(o):
         if not isinstance(o, dict):
             return False
+        if o.get("sutun") == MANDREL_SUTUN:
+            return mandrel_girdisi_gecerli(o)
         m = o.get("madde")
         metin = o.get("metin")
         hedefli = "satir" in o or "sira" in o          # 5c-3: satır düzeltmesi
         if hedefli and not (m is None and isinstance(o.get("satir"), str)
                             and _tam_sayi(o.get("sira")) and o["sira"] >= 0):
+            return False
+        t = o.get("tasinan")                          # yedek satır çelişkisinin kaynağı (O-2b)
+        if "tasinan" in o and not (m is None and not hedefli and isinstance(t, list) and t
+                                   and all(k in KONTROLLER for k in t)):
             return False
         return (o.get("kontrol") in KONTROLLER and o.get("kaynak") == "siparis"
                 and isinstance(metin, dict)
@@ -125,10 +332,11 @@ def _siparis_ozel_kontrol(oz):
         raise KayitHatasi(_("Siparişe özel değer biçimi geçersiz."))
 
 
-def dokuman_uret(veri, firma, sartname_kayitlari=None):
+def dokuman_uret(veri, firma, sartname_kayitlari=None, musteriler=None):
     """firma: ayardaki firma adı; yalnız taslak yeniden oluşturulurken kullanılır (kilitli
     belge görüntüsündeki adla kalır). sartname_kayitlari: şartname kayıt id → kayıt (5c-1); seçim
-    varken verilmezse UygulamaHatasi (sessiz atlama yok)."""
+    varken verilmezse UygulamaHatasi (sessiz atlama yok). musteriler: kart id → kart (yalnız "ad");
+    KURUM_AŞ iki ondalık kuralı kart adına bakar (`iki_ondalik_adi`)."""
     if kilitli(veri):
         d = goruntu.oku(veri["goruntu"])
         if not isinstance(d, Dokuman):
@@ -139,7 +347,15 @@ def dokuman_uret(veri, firma, sartname_kayitlari=None):
     if veri.get("sartnameler") and sartname_kayitlari is None:
         raise UygulamaHatasi(_("Şartname kayıtları verilmedi; şartnameli doküman üretilemez "
                                "(program hatası)."))
-    d = olustur(sablon, baslik, kalemler, onek_duzelt=onek, firma=firma)
+    try:
+        d = olustur(sablon, baslik, kalemler, onek_duzelt=onek, firma=firma,
+                    basinc_iki_ondalik=basinc_iki_ondalik(veri.get("sartnameler"),
+                                                          sartname_kayitlari,
+                                                          iki_ondalik_adi(veri, musteriler)),
+                    mandrel_kararlari=mandrel_kararlari(veri["siparis_ozel"]))
+    except MandrelSorusu as e:                   # soru yalnız ekranda sorulur (V-K-2b)
+        raise UygulamaHatasi(_("Cevaplanmamış mandrel sorusu var ({s}); kaydı açıp «Oluştur»da "
+                               "cevaplayın.").format(s=e)) from None
     try:
         return uygula(d, veri.get("sartnameler", []), sartname_kayitlari or {},
                       veri["siparis_ozel"])
@@ -178,18 +394,47 @@ def aktarim_kaydi(veri, dokuman):
     return dict(veri, son_aktarim=goruntu.yaz(dokuman))
 
 
-def _kilit_goruntusu(veri, firma, sartname_kayitlari=None):
-    return veri["son_aktarim"] or goruntu.yaz(dokuman_uret(veri, firma, sartname_kayitlari))
+def _kilit_goruntusu(veri, firma, sartname_kayitlari=None, musteriler=None):
+    return veri["son_aktarim"] or goruntu.yaz(dokuman_uret(veri, firma, sartname_kayitlari,
+                                                           musteriler))
 
 
-def onayla(veri, tarih, not_, kim, firma, sartname_kayitlari=None):
+def _excel_icerigi(d):
+    """Dokümanın Excel'e giren kısmı: notlar ve satır izleri önizlemeye özgüdür ve arayüz diline
+    göre yazılır (doğrulama ORTA-1); karşılaştırmaya girmez."""
+    if not isinstance(d, Dokuman):
+        raise goruntu.GoruntuHatasi(_("Kayıtlı anlık görüntü bozuk; Excel üretilemez."))
+    return dataclasses.replace(d, notlar=(), bolumler=tuple(
+        dataclasses.replace(b, satirlar=tuple(dataclasses.replace(s, izler=())
+                                              for s in b.satirlar)) for b in d.bolumler))
+
+
+def aktarimdan_sonra_degisti(veri, firma, sartname_kayitlari=None, musteriler=None):
+    """Taslağın bugün oluşturulan dokümanı son Excel aktarımından farklı mı (2026-11-10)? Onayda
+    kilitlenen görüntü son aktarımdır; sonraki değişiklik kilide girmez, ekran bunu onaydan önce
+    sorar. Karşılaştırılan Excel'e giren içeriktir (kayıt, seçili şartname, firma adı ya da standart
+    verisi değişince farklılaşır; arayüz dili değişince değil). Hiç aktarılmamış ya da kilitli
+    kayıtta False; doküman üretilemiyorsa (cevapsız soru, silinmiş şartname, bozuk görüntü …) aynı
+    olduğu gösterilemediği için True. Beklenmeyen hata gizlenmez (doğrulama DÜŞÜK-5)."""
+    if kilitli(veri) or not veri["son_aktarim"]:
+        return False
+    try:
+        return (_excel_icerigi(dokuman_uret(veri, firma, sartname_kayitlari, musteriler))
+                != _excel_icerigi(goruntu.oku(veri["son_aktarim"])))
+    except (UygulamaHatasi, EslesmeHatasi, SablonHatasi, goruntu.GoruntuHatasi, ValueError,
+            TypeError):
+        return True
+
+
+def onayla(veri, tarih, not_, kim, firma, sartname_kayitlari=None, musteriler=None):
     if veri["durum"] != TASLAK:
         raise KayitHatasi(_("Yalnız taslak revizyon onaylanabilir."))
     try:
         datetime.strptime(tarih.strip(), "%d.%m.%Y")
     except ValueError:
         raise KayitHatasi(_("Onay tarihi GG.AA.YYYY olmalı ('{tarih}').").format(tarih=tarih)) from None
-    return dict(veri, durum=ONAYLI, goruntu=_kilit_goruntusu(veri, firma, sartname_kayitlari),
+    return dict(veri, durum=ONAYLI,
+                goruntu=_kilit_goruntusu(veri, firma, sartname_kayitlari, musteriler),
                 onay={"tarih": tarih.strip(), "not": not_.strip(), "kaydeden": kim})
 
 
@@ -206,16 +451,21 @@ def _sonraki_rev(rev):
     return str(int(r) + 1).zfill(len(r))
 
 
-def yeni_rev(kayitlar, veri, yeni_rev=None, *, firma, sartname_kayitlari=None):
+def yeni_rev(kayitlar, veri, yeni_rev=None, *, firma, sartname_kayitlari=None, musteriler=None):
+    """musteriler (kart id → kart) verilirse yeni taslak kartın güncel adını (özel ad varsa onu,
+    V-M-31) alır (Y-1b); yazma yolundaki asıl denetim `Database.itp_yeni_rev` içindeki
+    musteri_kontrol'dür."""
     # revize kaynak da olabilir: üstündeki taslak silinmişse en yüksek odur (numara sıkışmasın)
     if not en_yuksek_mi(kayitlar, veri):
         raise KayitHatasi(_("Yeni rev yalnız en son revizyondan açılır."))
     rev = (yeni_rev or "").strip() or _sonraki_rev(veri["rev"])
     yeni = dict(veri, rev=rev, rev_sira=veri["rev_sira"] + 1, durum=TASLAK,
                 baslik=dict(veri["baslik"], rev=rev), son_aktarim=None, goruntu=None, onay=None)
+    if musteriler is not None:
+        yeni = musteri_adini_esitle(yeni, musteriler)
     kaydet_kontrol(kayitlar, yeni, aile=False)
     eski = None if kilitli(veri) else dict(
-        veri, durum=REVIZE, goruntu=_kilit_goruntusu(veri, firma, sartname_kayitlari))
+        veri, durum=REVIZE, goruntu=_kilit_goruntusu(veri, firma, sartname_kayitlari, musteriler))
     return eski, yeni
 
 
@@ -283,7 +533,9 @@ def yeni_rev_kontrol(kayitlar, j, eski, yeni):
     kaydet_kontrol(kayitlar, yeni, aile=False)
 
 
-def kopyala(kayitlar, veri, yeni_no):
+def kopyala(kayitlar, veri, yeni_no, musteriler=None):
+    """musteriler (kart id → kart) verilirse kopya kartın güncel adını (özel ad varsa onu, V-M-31)
+    alır (Y-1a); yazma yolundaki asıl denetim `Database.add_itp` içindeki musteri_kontrol'dür."""
     no = yeni_no.strip()
     if not no:
         raise KayitHatasi(_("Doküman No boş olamaz."))
@@ -291,8 +543,9 @@ def kopyala(kayitlar, veri, yeni_no):
         raise KayitHatasi(_("{no} doküman no'su zaten var; yeni revizyon için «Yeni rev»i kullanın.").format(no=no))
     baslik = dict(veri["baslik"], dokuman_no=no, rev="0",
                   tarih=date.today().strftime("%d.%m.%Y"))
-    return dict(veri, no=no, rev="0", rev_sira=0, durum=TASLAK, baslik=baslik,
+    yeni = dict(veri, no=no, rev="0", rev_sira=0, durum=TASLAK, baslik=baslik,
                 son_aktarim=None, goruntu=None, onay=None)
+    return yeni if musteriler is None else musteri_adini_esitle(yeni, musteriler)
 
 
 def sil_kontrol(veri, rol, gerekce):

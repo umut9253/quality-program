@@ -58,7 +58,7 @@ COLS_PQR = [
     (N_("Bağlı WPS"), "_wps_count", 98),
 ]
 COLS_STD = [
-    (N_("Standart No"), "no", 150), (N_("Başlık"), "title", 280), (N_("Kuruluş"), "org", 90),
+    (N_("Standart No"), "no", 150), (N_("Başlık"), "title", 280), (N_("Kuruluş"), "org", 180),
     (N_("Elimdeki Sürüm"), "myVer", 135), (N_("Son Sürüm"), "lastVer", 140),
     (N_("Son Kontrol"), "lastCheck", 115), (N_("Durum"), "status", 165),
 ]

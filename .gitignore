@@ -38,6 +38,9 @@ data/kalite.db.tasindi
 data/tls/
 *.key
 
+# Masaüstü tek örnek kilidi (app/tek_ornek.py; program açıkken oluşur, ikinci örneği engeller)
+data/kalite.lock
+
 # Public depo: yerel veri klasörü ve sertifikalar hiç girmez
 data/
 *.pem
