@@ -17,7 +17,7 @@ import hashlib
 import hmac
 import secrets
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .dil import N_, DILLER, _
 from .search_utils import tr_fold
@@ -55,6 +55,10 @@ class Kullanici:
     ad: str
     ad_soyad: str
     rol: str
+    # V-CE-28: giris() doğrularken gördüğü şifre özeti; cihaz kararı (cihaz.giris_sonrasi) kilit altında
+    # yeniden karşılaştırır. Yalnız bellekte; repr ve eşitliğe girmez. Boşsa (şifre doğrulamasından
+    # gelmeyen nesne) cihaz kararı reddedilir.
+    sifre_ozet: str = field(default="", repr=False, compare=False)
 
 
 def sema_kur(c):
@@ -75,6 +79,13 @@ def sema_kur(c):
         "CREATE TABLE IF NOT EXISTS guvenlik (id INTEGER PRIMARY KEY, zaman REAL NOT NULL, "
         "olay TEXT NOT NULL, kullanici TEXT NOT NULL DEFAULT '', ip TEXT NOT NULL DEFAULT '', "
         "yapan TEXT NOT NULL DEFAULT '', ayrinti TEXT NOT NULL DEFAULT '')",
+        # şema 9: tablet cihaz eşleme (app/cihaz.py); anahtar ve bekleme jetonu yalnız özetle
+        "CREATE TABLE IF NOT EXISTS cihazlar (id INTEGER PRIMARY KEY, kullanici_id INTEGER NOT NULL, "
+        "cihaz_ozet TEXT NOT NULL, ad TEXT NOT NULL DEFAULT '', durum TEXT NOT NULL, "
+        "kod TEXT NOT NULL DEFAULT '', bekleme_ozet TEXT, bekleme_bitis REAL, "
+        "ip TEXT NOT NULL DEFAULT '', olusturma REAL NOT NULL, onay_zamani REAL, "
+        "onaylayan TEXT NOT NULL DEFAULT '', son_kullanim REAL, UNIQUE (kullanici_id, cihaz_ozet))",
+        "CREATE INDEX IF NOT EXISTS cihazlar_bekleme ON cihazlar(bekleme_ozet)",
     ):
         c.execute(sql)
     # şema 7: kullanıcı başına arayüz dili (eski tabloya sütun eklenir)
@@ -177,8 +188,10 @@ def _kilit_durumu(c, ad_n, ip, cihaz_kilidi, simdi):
     return cihaz, s
 
 
-def giris(c, ad, sifre, ip="yerel", simdi=None):
-    """Başarılıysa Kullanici; değilse GirisHatasi (kilit varsa kalan süreyle)."""
+def giris(c, ad, sifre, ip="yerel", simdi=None, olay_yaz=True):
+    """Başarılıysa Kullanici; değilse GirisHatasi (kilit varsa kalan süreyle).
+    olay_yaz=False: başarılı giriş olayını çağıran yazar (tablet: oturum ancak cihaz kararından sonra
+    açılır; 202 alan giriş "giris" sayılmaz, V-CE-22 D-3). Hatalı giriş olayı her zaman yazılır."""
     simdi = time.time() if simdi is None else simdi
     ad_n = _ad(ad)
     # Cihaz kilidi yalnız ağdan gelen girişlerde (tablet): masaüstünde herkes "yerel"; bir
@@ -205,8 +218,9 @@ def giris(c, ad, sifre, ip="yerel", simdi=None):
                 else:
                     c.execute("DELETE FROM cihaz_hata WHERE ip = ?", (ip,))
                     c.execute("DELETE FROM cihaz_kilit WHERE ip = ?", (ip,))
-            _olay(c, "giris", ad_n, ip, simdi=simdi)
-            return Kullanici(s[0], s[1], s[2], s[3])
+            if olay_yaz:
+                _olay(c, "giris", ad_n, ip, simdi=simdi)
+            return Kullanici(s[0], s[1], s[2], s[3], s[4])
 
         # ── hatalı deneme: cihaz ve (varsa) kullanıcı sayaçları ──
         n_ip = (_cihaz_sayaci(c, ip, simdi) if cihaz_kilidi else 0) + 1
@@ -278,6 +292,10 @@ def _var(c, ad):
 
 def _oturumlari_kapat(c, kullanici_id):
     c.execute("DELETE FROM oturumlar WHERE kullanici_id = ?", (kullanici_id,))
+    # onay bekleyen / onaylanıp henüz oturuma dönüşmemiş cihaz talepleri de düşer (şifre, rol,
+    # devre dışı değişikliğinden önce açılmış talep sonradan oturum açmasın)
+    c.execute("UPDATE cihazlar SET bekleme_ozet = NULL, bekleme_bitis = NULL WHERE kullanici_id = ?",
+              (kullanici_id,))
 
 
 def rol_degistir(c, ad, rol, yapan):
@@ -340,13 +358,22 @@ def sifre_degistir(c, ad, eski, yeni):
 
 
 def sifre_sifirla(c, ad, yeni, yapan):
-    s = _var(c, ad)
     _sifre_kontrol(yeni)
+    ozet = _ozet(yeni)          # scrypt yazma kilidi dışında (kilit kısa kalsın)
     with c:
+        # V-CE-29: satır yazma kilidi altında taze okunur; eşzamanlı giriş / cihaz kararı araya girmez
+        c.execute("BEGIN IMMEDIATE")
+        s = _var(c, ad)
         c.execute("UPDATE kullanicilar SET sifre_ozet = ?, hatali = 0, kilit_bitis = NULL, "
-                  "kalici_kilit = 0 WHERE id = ?", (_ozet(yeni), s[0]))
+                  "kalici_kilit = 0 WHERE id = ?", (ozet, s[0]))
         _oturumlari_kapat(c, s[0])
         _olay(c, "sifre_sifirla", s[1], yapan=yapan)
+        # V-CE-20 (varsayım 2026-11-26): sıfırlama = şifre ele geçmiş olabilir; onaylı tabletler de
+        # düşer, her biri yeniden Yönetici onayı ister (kendi şifresini değiştirmek düşürmez)
+        for cid, cad, cip in c.execute("SELECT id, ad, ip FROM cihazlar WHERE kullanici_id = ? AND "
+                                       "durum = 'onayli' ORDER BY id", (s[0],)).fetchall():
+            c.execute("DELETE FROM cihazlar WHERE id = ?", (cid,))
+            _olay(c, "cihaz_kaldirildi", s[1], cip, yapan=yapan, ayrinti=f"#{cid} {cad} (şifre sıfırlandı)")
 
 
 def kullanicilar(c):
@@ -370,14 +397,20 @@ def _jeton_ozet(jeton):
     return hashlib.sha256(jeton.encode("utf-8")).hexdigest()
 
 
+def _oturum_ekle(c, kullanici_id, cihaz, simdi):
+    """Oturum satırı yazar, jetonu döndürür; işlemi çağıran yönetir (app/cihaz.py tek işlemde)."""
+    jeton = secrets.token_urlsafe(32)
+    c.execute("DELETE FROM oturumlar WHERE bitis < ?", (simdi,))
+    c.execute("INSERT INTO oturumlar (jeton_ozet, kullanici_id, cihaz, olusturma, bitis) "
+              "VALUES (?, ?, ?, ?, ?)",
+              (_jeton_ozet(jeton), kullanici_id, cihaz, simdi, simdi + OTURUM_SURESI))
+    return jeton
+
+
 def oturum_ac(c, kullanici, cihaz, simdi=None):
     simdi = time.time() if simdi is None else simdi
-    jeton = secrets.token_urlsafe(32)
     with c:
-        c.execute("DELETE FROM oturumlar WHERE bitis < ?", (simdi,))
-        c.execute("INSERT INTO oturumlar (jeton_ozet, kullanici_id, cihaz, olusturma, bitis) "
-                  "VALUES (?, ?, ?, ?, ?)",
-                  (_jeton_ozet(jeton), kullanici.id, cihaz, simdi, simdi + OTURUM_SURESI))
+        jeton = _oturum_ekle(c, kullanici.id, cihaz, simdi)
     return jeton
 
 
@@ -391,6 +424,16 @@ def oturum_dogrula(c, jeton, simdi=None):
                   "AND k.aktif = 1 AND k.kalici_kilit = 0",
                   (_jeton_ozet(jeton), simdi)).fetchone()
     return Kullanici(*r) if r else None
+
+
+def oturum_cihazi(c, jeton, simdi=None):
+    """Geçerli oturumun cihaz etiketi (tablette "cihaz:<id>", V-CE-27) ya da None."""
+    if not jeton:
+        return None
+    simdi = time.time() if simdi is None else simdi
+    r = c.execute("SELECT cihaz FROM oturumlar WHERE jeton_ozet = ? AND bitis > ?",
+                  (_jeton_ozet(jeton), simdi)).fetchone()
+    return r[0] if r else None
 
 
 def oturum_kapat(c, jeton):

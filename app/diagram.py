@@ -18,12 +18,12 @@ saklanır; böylece düzenleme ve salt-okunur görünüm birebir aynı görünü
 
 import copy
 
-from PyQt6.QtWidgets import (
+from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QButtonGroup,
     QColorDialog, QInputDialog, QSpinBox, QLabel, QScrollArea, QFrame,
 )
-from PyQt6.QtCore import Qt, QRectF, QPointF
-from PyQt6.QtGui import QPainter, QPen, QColor, QPainterPath, QFont
+from PySide6.QtCore import Qt, QRectF, QPointF
+from PySide6.QtGui import QPainter, QPen, QColor, QPainterPath, QFont
 from .dil import N_, _
 
 CANVAS_W = 720

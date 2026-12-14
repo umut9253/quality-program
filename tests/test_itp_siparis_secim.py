@@ -132,3 +132,47 @@ def test_vk2b_ozel_temizle_mandrel_karari():
     assert SS.ozel_temizle([m], []) == [m]
     assert SS.ozel_temizle([m], [], kararlar_da=True) == []
     assert SS.ozel_temizle(OZEL + [m], [{"id": 3, "gruplar": []}], kararlar_da=True) == [OZEL[2]]
+
+
+# ── 3rd Party / müşteri denetim kodu (spec 2026-12-01) ──
+def _denetimli(s, firma="H", ucuncu="", musteri=""):
+    import dataclasses
+    return dataclasses.replace(s, denetim=Denetim(firma, ucuncu, musteri))
+
+
+def test_3p_hucre_metni_denetim_sutunlari():
+    s = _denetimli(_s("Kimyasal"), ucuncu="W, R", musteri="H")
+    assert SS.hucre_metni(s, "denetim_ucuncu") == "W, R"
+    assert SS.hucre_metni(s, "denetim_musteri") == "H"
+    assert SS.hucre_metni(s, "denetim") == "H"
+
+
+def test_3p_duzeltme_yaz_kod_iki_dile():
+    h = ("et_kalinligi", "Wall thickness", 0)
+    oz = SS.duzeltme_yaz([], h, "denetim_ucuncu", "en", "W, R")
+    assert oz[0]["metin"] == {"en": "W, R", "tr": "W, R"}
+    assert SS.duzeltme_bul(oz, h, "denetim_ucuncu") is oz[0]
+    oz = SS.duzeltme_yaz(oz, h, "frekans", "en", "Daily")     # diğer sütun: bugünkü gibi
+    assert oz[-1]["metin"] == {"en": "Daily", "tr": ""}
+    assert SS.duzeltme_yaz(oz, h, "denetim_ucuncu", "en", None) == [oz[-1]]
+
+
+def test_3p_denetim_ozeti():
+    s = _denetimli(_s("Kimyasal"), ucuncu="W, R")
+    assert SS.denetim_ozeti(s, "ITP") == "H · W, R · —"
+    assert SS.denetim_ozeti(s, "KP") == "W, R"
+    assert SS.denetim_ozeti(_denetimli(_s("Kimyasal")), "KP") == ""
+    assert SS.denetim_ozeti(_denetimli(_s("Kimyasal"), firma=""), "ITP") == "— · — · —"
+
+
+def test_3p_iz_metni_ad():
+    from app.itp.dokuman import Iz
+    assert "3rd Party denetimi" in SS.iz_metni(Iz("", "", "denetim_ucuncu", "siparis", ""))
+    assert "müşteri denetimi" in SS.iz_metni(Iz("", "", "denetim_musteri", "siparis", ""))
+
+
+@pytest.mark.parametrize("metin", ["a [tablo] b", "a [table] b"])
+def test_d1_duzeltme_metni_iki_dildeki_tablo_yer_tutucusunu_reddeder(metin):
+    """D-1 (2026-12-09 denetim): TR arayüzde itp_en düzeltilirken «[table]» de reddedilir."""
+    with pytest.raises(SS.DuzeltmeHatasi):
+        SS.duzeltme_metni_kontrol(metin)

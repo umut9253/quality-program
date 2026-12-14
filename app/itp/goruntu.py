@@ -13,9 +13,19 @@ from app.itp import dokuman, hesap
 from app.dil import _
 
 
-# Eski görüntü alan adı → güncel ad: kayıtlı kilitli belgeler okunmaya devam etsin
-# (2026-11-02 firma kimliği: Denetim.firma_eski → firma). Eksik Dokuman.firma varsayılanla None olur.
-ESKI_ALANLAR = {"Denetim": {"firma_eski": "firma"}}
+# Eski görüntülerdeki Denetim alan adı şema 10 göçüyle (app/database.py) "firma" olur. Eksik
+# Dokuman.firma (şema 6 öncesi) varsayılanla None olur.
+
+
+# Sonradan eklenen varsayılanlı alanlar: değer varsayılana eşitse YAZILMAZ (okuyunca varsayılan
+# gelir, gidiş-dönüş eşit kalır); böylece şartnamesiz yeni görüntüyü alanı bilmeyen eski sürüm
+# program da okur (Plan 5c-4a: Iz.kiyas, BoruSonucu.sartname_degerleri; Plan 7: Kalem DIN / kat).
+YENI_ALANLAR = {"Dokuman": {"kp_denetim_sutunlari": False,    # kod partisi H (2026-12-07)
+                             "ekstruzyon": None},               # kod partisi G (V-P7-6)
+                "Iz": {"kiyas": ""}, "BoruSonucu": {"sartname_degerleri": ()},
+                "SartnameDegeri": {"kesin": False,                   # kod partisi E1 (2026-12-07)
+                                   "tavan": None},                   # Y-3 (2026-12-09)
+                "Kalem": {"dis_kaplama_standardi": None, "dn": None, "kat_kalinliklari_um": None}}
 
 
 class GoruntuHatasi(Exception):
@@ -31,7 +41,9 @@ def yaz(x):
         ad = type(x).__name__
         if _TURLER.get(ad) is not type(x):
             raise GoruntuHatasi(_("Görüntüye yazılamayan tür: {ad}").format(ad=ad))
-        return {"__tur": ad, **{f.name: yaz(getattr(x, f.name)) for f in dataclasses.fields(x)}}
+        yeni = YENI_ALANLAR.get(ad, {})
+        return {"__tur": ad, **{f.name: yaz(getattr(x, f.name)) for f in dataclasses.fields(x)
+                                if not (f.name in yeni and getattr(x, f.name) == yeni[f.name])}}
     if isinstance(x, tuple):
         return [yaz(v) for v in x]
     if isinstance(x, list):
@@ -60,8 +72,7 @@ def oku(x):
         tur = _TURLER.get(x.get("__tur"))
         if tur is None:
             raise GoruntuHatasi(_("Tanınmayan görüntü türü: {d!r}").format(d=x.get('__tur')))
-        eski = ESKI_ALANLAR.get(tur.__name__, {})
-        alanlar = {eski.get(k, k): oku(v) for k, v in x.items() if k != "__tur"}
+        alanlar = {k: oku(v) for k, v in x.items() if k != "__tur"}
         try:
             return tur(**alanlar)
         except TypeError as e:   # eksik / fazla alan

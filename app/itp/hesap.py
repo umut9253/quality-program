@@ -40,13 +40,13 @@ class Ovallik:
     atif: str = ""
 
 
-_YUVARLAMA_SINIRI = 1e22      # üstünde Decimal.quantize (28 basamak) InvalidOperation verir
+YUVARLAMA_SINIRI = 1e22      # üstünde Decimal.quantize (28 basamak) InvalidOperation verir
 
 
 def _yuvarlanabilir(x):
     """Sonsuz / NaN / aşırı büyük sayı yuvarlanmaz: anlaşılır ValueError (Antigravity 5d1-VK
     BULGU-07/15); ekranda HATALAR, tablette ValueError kolu yakalar. Normal sonuçlar değişmez."""
-    if not abs(x) < _YUVARLAMA_SINIRI:       # NaN için de True
+    if not abs(x) < YUVARLAMA_SINIRI:       # NaN için de True
         raise ValueError(_("Sayı sonsuz, geçersiz ya da çok büyük; yuvarlanamaz ({x}).").format(x=x))
 
 
@@ -390,6 +390,25 @@ class BoruGirdisi:
 
 
 @dataclass(frozen=True)
+class SartnameDegeri:
+    """Bir kaleme uygulanan sayısal şartname değeri (Plan 5c-4; 5c-4b motoru doldurur). Değerler
+    kriterin standart biriminde (app/itp/kriter_katalog.py); biçim türe göre: tolerans (eksi, artı),
+    min / maks (değer,), aralık (alt, üst); boş uç None. Mandrel: (tam, azaltılmış kalınlık).
+    5c-4b: ifade = (madde birimi | "carpan", ham değerler, çarpan | None, boş uç) — formül metni için;
+    madde = (şartname kayıt id, madde id); sipariş kararının kendi değerinde ()."""
+    kriter: str
+    standart: tuple
+    uygulanan: tuple
+    etiket: str        # "Ş.4" / "Spec. 4"; sipariş kararında ""
+    kaynak: str        # şartname madde no
+    kiyas: str         # kriter_katalog.KIYASLAR
+    ifade: tuple = ()
+    madde: tuple = ()
+    kesin: bool = False  # V-5c4d-13 / V-5c4e-6: en az / en çok sınırı kesin (> / <)
+    tavan: float | None = None   # V-5c4e-7 formül + tavan (standart birimde); metinde «(maks. X mm)», Y-3
+
+
+@dataclass(frozen=True)
 class BoruSonucu:
     girdi: BoruGirdisi
     cap_govde: Tolerans
@@ -414,6 +433,7 @@ class BoruSonucu:
     mandrel: Mandrel
     lot: Deger
     kutle: Tolerans
+    sartname_degerleri: tuple = ()   # SartnameDegeri (Plan 5c-4); eski görüntülerde yok
 
 
 def boru_hesapla(g):

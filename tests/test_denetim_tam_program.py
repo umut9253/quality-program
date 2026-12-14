@@ -8,12 +8,13 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import sqlite3  # noqa: E402
+import threading  # noqa: E402
 from datetime import date  # noqa: E402
 
 import openpyxl  # noqa: E402
 import pytest  # noqa: E402
-from PyQt6.QtCore import QRectF, QSettings, QThread  # noqa: E402
-from PyQt6.QtWidgets import QApplication, QMessageBox  # noqa: E402
+from PySide6.QtCore import QRectF, QSettings, QThread, Signal  # noqa: E402
+from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 from app import database  # noqa: E402
 from app import kimlik as KM  # noqa: E402
@@ -77,9 +78,9 @@ def test_liste_aktariminda_formul_calismaz(app, tmp_path, monkeypatch):
 def test_itp_excelinde_baslik_metni_formul_olmaz(tmp_path):
     from app.itp.excel import excel_yaz
     from app.itp.olustur import olustur
-    from tests.test_itp_excel import BASLIK, KURUM_C
+    from tests.test_itp_excel import BASLIK, ORNEK
     b = dataclasses.replace(BASLIK, proje="=1+1")
-    wb = openpyxl.load_workbook(excel_yaz(olustur("itp_en", b, KURUM_C, firma=FIRMA), tmp_path / "i.xlsx", Firma(FIRMA)))
+    wb = openpyxl.load_workbook(excel_yaz(olustur("itp_en", b, ORNEK, firma=FIRMA), tmp_path / "i.xlsx", Firma(FIRMA)))
     hucreler = [h for ws in wb for satir in ws.iter_rows() for h in satir if h.value == "=1+1"]
     assert hucreler and all(h.data_type == "s" for h in hucreler)
 
@@ -88,8 +89,8 @@ def test_itp_excelinde_baslik_metni_formul_olmaz(tmp_path):
 def test_lejant_tablosu_tam_genislik(tmp_path):
     from app.itp.excel import excel_yaz
     from app.itp.olustur import olustur
-    from tests.test_itp_excel import BASLIK, KURUM_C
-    ws = openpyxl.load_workbook(excel_yaz(olustur("itp_en", BASLIK, KURUM_C, firma=FIRMA),
+    from tests.test_itp_excel import BASLIK, ORNEK
+    ws = openpyxl.load_workbook(excel_yaz(olustur("itp_en", BASLIK, ORNEK, firma=FIRMA),
                                           tmp_path / "i.xlsx", Firma(FIRMA)))["General Information"]
     r = next(h.row for h in ws["A"] if h.value == "LEGEND") + 1
     birlesik = {str(m) for m in ws.merged_cells.ranges}
@@ -104,19 +105,109 @@ class _Bekleyen(QThread):
             self.msleep(10)
 
 
-def test_kontrol_surerken_tema_degismez(pencere, monkeypatch):
+class _KontrolIscisi(QThread):
+    """CheckWorker yerine: ağ yok; `gonder` listesindeki sinyalleri KENDİ iş parçacığından yollar
+    (gerçek işçi gibi kuyruklu bağlantı), sonra kesilene dek bekler."""
+    progress = Signal(int, str, str, str)
+    finished = Signal(int, int, int)
+
+    def __init__(self, kayitlar):
+        super().__init__()
+        self.gonder, self.gonderildi = [], threading.Event()
+
+    def run(self):
+        while not self.isInterruptionRequested():
+            if self.gonder:
+                for ad, arg in self.gonder:
+                    getattr(self, ad).emit(*arg)
+                self.gonder = []
+                self.gonderildi.set()
+            self.msleep(5)
+
+
+def _kontrol_baslat(pencere, monkeypatch):
+    """Kullanıcının kullandığı yol: _run_check (sahte işçiyle)."""
+    from app import pages
+    monkeypatch.setattr(pages, "has_api_key", lambda: True)
+    monkeypatch.setattr(pages, "CheckWorker", _KontrolIscisi)
+    kayitlar = list(enumerate(pencere.db.get_std()))
+    pencere.std_page._run_check(kayitlar, silent=True)
+    return pencere.std_page._worker, kayitlar
+
+
+@pytest.mark.parametrize("gecis", ["toggle_theme", "toggle_dil"])
+def test_kontrol_surerken_tema_ve_dil_degisir_kontrol_devralinir(pencere, monkeypatch, gecis):
+    """Kullanıcı isteği (2026-11-25): standart kontrolü sürerken tema / dil değişebilsin. Eski
+    davranış (BULGU-04) geçişi engelleyip mesaj veriyordu; yeni sayfa işçiyi devralır."""
     mesaj = []
     monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a: mesaj.append(a[1])))
-    isci = _Bekleyen()
-    sayfa = pencere.std_page
-    sayfa._worker = isci
-    isci.start()
+    isci, kayitlar = _kontrol_baslat(pencere, monkeypatch)
+    eski = pencere.std_page
     try:
-        pencere.toggle_theme()
-        assert pencere.std_page is sayfa and mesaj      # sayfa (ve işçisi) silinmedi, söylendi
+        getattr(pencere, gecis)()
+        yeni = pencere.std_page
+        assert yeni is not eski and mesaj == []           # geçiş oldu, engel mesajı yok
+        assert yeni.kontrol_suruyor() and yeni._worker is isci
+        assert not yeni.btn_check.isEnabled() and not yeni.progress_label.isHidden()
+        isci.gonder = [("progress", (0, "2099", "", "guncel"))]
+        assert isci.gonderildi.wait(5)
+        QApplication.processEvents()
+        assert yeni._checked == 1 and pencere.db.get_std()[0]["lastVer"] == "2099"
+        isci.gonderildi.clear()
+        isci.gonder = [("finished", (len(kayitlar), 0, 0))]
+        assert isci.gonderildi.wait(5)
+        QApplication.processEvents()
+        assert yeni.btn_check.isEnabled() and yeni.progress_label.isHidden()
     finally:
         isci.requestInterruption()
         isci.wait()
+
+
+def test_gecis_anindaki_isci_sinyali_kaybolmaz(pencere, monkeypatch):
+    """Yarış: işçi sonucu yeniden kurulumdan hemen ÖNCE kendi iş parçacığından yollar (olay kuyrukta
+    bekler); geçişten sonra işlenince yeni sayfaya ulaşır, kayda yazılır, düğme takılı kalmaz."""
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a: None))
+    isci, kayitlar = _kontrol_baslat(pencere, monkeypatch)
+    eski = pencere.std_page
+    try:
+        isci.gonder = [("progress", (0, "2098", "", "guncel")), ("finished", (len(kayitlar), 0, 0))]
+        assert isci.gonderildi.wait(5)                    # olaylar kuyrukta, henüz işlenmedi
+        pencere.toggle_theme()
+        yeni = pencere.std_page
+        assert yeni is not eski                           # sayfa gerçekten yeniden kuruldu
+        QApplication.processEvents()
+        assert pencere.db.get_std()[0]["lastVer"] == "2098"
+        assert yeni._checked == 1 and yeni.btn_check.isEnabled()
+    finally:
+        isci.requestInterruption()
+        isci.wait()
+
+
+class _BitenIsci(_KontrolIscisi):
+    """Sonucu yollayıp hemen BİTER: iş parçacığı durmuş, sinyaller kuyrukta."""
+    def run(self):
+        self.progress.emit(0, "2097", "", "guncel")
+        self.finished.emit(1, 0, 0)
+
+
+def test_isci_bitmis_ama_bitti_sinyali_kuyruktayken_devredilir(pencere, monkeypatch):
+    """Doğrulama ajanı ORTA-1 (2026-11-25): devir 'iş parçacığı çalışıyor mu'ya değil 'sonucu
+    işlendi mi'ye bakar. isRunning'e dönülürse kuyruktaki sonuç sayaçsız yeni sayfaya gider."""
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a: None))
+    from app import pages
+    monkeypatch.setattr(pages, "has_api_key", lambda: True)
+    monkeypatch.setattr(pages, "CheckWorker", _BitenIsci)
+    pencere.std_page._run_check(list(enumerate(pencere.db.get_std())), silent=True)
+    isci = pencere.std_page._worker
+    assert isci.wait(5000) and not isci.isRunning()
+    pencere.toggle_dil(); pencere.toggle_theme()      # iki geçiş art arda, kuyruk işlenmeden
+    yeni = pencere.std_page
+    assert yeni._worker is isci and not yeni.btn_check.isEnabled()
+    QApplication.processEvents()
+    assert pencere.db.get_std()[0]["lastVer"] == "2097"
+    assert yeni._checked == 1 and yeni.btn_check.isEnabled() and yeni.kontrol_durumu() is None
+    pencere.toggle_theme()
+    assert pencere.std_page.kontrol_durumu() is None and pencere.std_page.btn_check.isEnabled()
 
 
 def test_kapanista_kontrol_iscisi_durur(pencere):

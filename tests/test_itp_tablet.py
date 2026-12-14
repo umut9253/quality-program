@@ -67,7 +67,7 @@ def test_ozet_alanlari_ve_buyuk_alanlar_gonderilmez():
 def test_ozet_excel_bayragi():
     assert T.ozet(dict(taslak(), _id=1))["excel"] is False           # hiç aktarılmamış taslak
     assert T.ozet(dict(aktarilmis(taslak()), _id=1))["excel"] is True
-    assert T.ozet(dict(taslak(sablon="itp_en", kalemler=O.KURUM_C), _id=1))["format"] == "ITP"
+    assert T.ozet(dict(taslak(sablon="itp_en", kalemler=O.ORNEK), _id=1))["format"] == "ITP"
 
 
 def test_liste_arama_turkce_harf_katlamali():
@@ -159,7 +159,7 @@ def test_excel_kilitli_goruntuden():
 
 def test_excel_taslakta_son_aktarim():
     v = aktarilmis(taslak())
-    v = R.girdileri_guncelle(v, "itp_en", R.girdiler(v)[1], O.KURUM_C, False)   # sonradan değişti
+    v = R.girdileri_guncelle(v, "itp_en", R.girdiler(v)[1], O.ORNEK, False)   # sonradan değişti
     ad, bayt = T.excel(v, FIRMA)
     assert _oku(bayt).sheetnames == ["Kalite Planı"]                      # müşteriye giden KP
 
@@ -368,3 +368,20 @@ def test_d_d2_kalemler_liste_degilse_kayit_bozuk(kalemler):
     assert out[0]["durum"] == "bozuk" and out[0]["kalem_sayisi"] == 0
     with pytest.raises(T.KayitBozuk):
         T.detay(v, FIRMA.ad, {})
+
+
+def test_3p_onizleme_denetim_listesi_konumlu():
+    v = taslak(siparis_ozel=[{"kontrol": "et_kalinligi", "sutun": "denetim_ucuncu",
+                              "metin": {"tr": "W", "en": "W"}, "kaynak": "siparis", "madde": None,
+                              "satir": "Et kalınlığı", "sira": 0}])
+    o = T.onizleme(R.dokuman_uret(v, firma=FIRMA.ad))
+    s = next(s for b in o["bolumler"] for s in b["satirlar"] if s["karakteristik"] == "Et kalınlığı")
+    assert len(s["denetim"]) == 3 and s["denetim"][1:] == ["W", ""] and s["denetim"][0]
+
+
+def test_3p_app_js_denetim_konumlu_etiketli():
+    js = (Path(__file__).resolve().parent.parent / "tablet" / "web" / "app.js").read_text(encoding="utf-8")
+    assert 's.denetim.filter(Boolean)' not in js
+    for parca in ('[t("Firma denetimi"), s.denetim[0]]', '[t("3rd Party"), s.denetim[1]]',
+                  '[t("Müşteri denetimi"), s.denetim[2]]'):
+        assert parca in js

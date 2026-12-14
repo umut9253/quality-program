@@ -17,7 +17,7 @@ from datetime import date
 
 import requests
 
-from PyQt6.QtCore import QThread, pyqtSignal
+from PySide6.QtCore import QThread, Signal
 
 
 # ── API yapılandırması ──────────────────────────────────────────────
@@ -270,8 +270,8 @@ def fetch_latest_versions_bulk(standards_list):
 
 # ── Arka plan işçisi ────────────────────────────────────────────────
 class CheckWorker(QThread):
-    progress = pyqtSignal(int, str, str, str)   # db_idx, last_ver, title, status
-    finished = pyqtSignal(int, int, int)        # total, updates, manuel
+    progress = Signal(int, str, str, str)   # db_idx, last_ver, title, status
+    finished = Signal(int, int, int)        # total, updates, manuel
 
     def __init__(self, standards):
         super().__init__()

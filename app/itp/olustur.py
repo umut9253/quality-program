@@ -11,19 +11,23 @@ import importlib
 from string import Formatter
 
 from app.firma import ad_dogrula
+from app.itp import kaplama as KAPL
 from app.itp.aralik import EslesmeHatasi
 from app.itp.dokuman import (DIS_KAPLAMALAR, IC_KAPLAMALAR, PSL_DEGERLERI, Bolum, Denetim,
                              Dokuman, ElleGirilecek, Metin, Sartname, Satir)
 from app.itp.hesap import BoruGirdisi, boru_hesapla
 from app.itp.kontrol import SATIRLAR, satir_kontrolu
-from app.itp.yer_tutucu import (BLOK_EK, BLOKLAR, URETECLER, YER_TUTUCULAR, SablonHatasi, grupla,
-                                kalem_etiketi)
-from app.dil import _
+from app.itp.yer_tutucu import (BLOK_EK, BLOKLAR, URETEC_EK, URETECLER, YER_TUTUCULAR,
+                                SablonHatasi, grupla, kalem_etiketi)
+from app.dil import N_, _
 
 SABLONLAR = ("itp_en", "kp_ciplak", "kp_kaplama")
-KOSUL_ALANLARI = ("dis_kaplama", "ic_kaplama", "psl")
+# Şablonun kullanıcıya görünen adı (masaüstü seçim listesi ve tablet aynı kaynaktan; çevirisi kullanımda _())
+SABLON_GORUNEN = {"itp_en": N_("ITP (EN)"), "kp_ciplak": N_("Kalite Planı – çıplak boru (TR)"),
+                  "kp_kaplama": N_("Kalite Planı – kaplama (TR)")}
+KOSUL_ALANLARI = ("dis_kaplama", "ic_kaplama", "psl", "kaplama_standardi")
 KOSUL_DEGERLERI = {"dis_kaplama": DIS_KAPLAMALAR, "ic_kaplama": IC_KAPLAMALAR,
-                   "psl": PSL_DEGERLERI}
+                   "psl": PSL_DEGERLERI, "kaplama_standardi": KAPL.STANDARTLAR}
 
 
 def ayrilmis_bolumler(sablon_adi):
@@ -65,7 +69,9 @@ def _kapsam(kosul, kalemler, sonuclar, yer):
     for v in izinli:
         if v not in KOSUL_DEGERLERI[alan]:
             raise SablonHatasi(_("{yer}: bilinmeyen koşul değeri '{v}' ({alan})").format(yer=yer, v=v, alan=alan))
-    return [(k, r) for k, r in zip(kalemler, sonuclar) if getattr(k, alan) in izinli]
+    # kaplama_standardi Kalem alanı değil: kalemin (varsayılan dahil) dış kaplama standardı (Plan 7)
+    deger = KAPL.kalem_standardi if alan == "kaplama_standardi" else (lambda k: getattr(k, alan))
+    return [(k, r) for k, r in zip(kalemler, sonuclar) if deger(k) in izinli]
 
 
 @dataclasses.dataclass
@@ -76,6 +82,7 @@ class _Ortam:
     basinc_iki_ondalik: bool = False
     mandrel_kararlari: dict | None = None
     notlar: list = dataclasses.field(default_factory=list)
+    ekstruzyon: str = KAPL.EKSTRUZYON_VARSAYILAN     # V-P7-6: firma ayarı
 
 
 def _kalemli(nolar, fn, *args, **kw):
@@ -110,6 +117,11 @@ def _parca(p, kapsam, dil, yer, ortam):
         return sonuc if isinstance(sonuc, tuple) else (sonuc,)
     if isinstance(p, dict) and "elle" in p:
         return (ElleGirilecek(p["elle"]),)
+    if isinstance(p, dict) and "ekstruzyon" in p:     # V-P7-6: yalnız firmanın yönteminin metni
+        if set(p["ekstruzyon"]) != set(KAPL.EKSTRUZYON_YONTEMLERI):
+            raise SablonHatasi(_("{yer}: ekstrüzyon parçası her yöntem için metin içermeli ({p!r})")
+                               .format(yer=yer, p=p))
+        return _parca(p["ekstruzyon"][ortam.ekstruzyon], kapsam, dil, yer, ortam)
     raise SablonHatasi(_("{yer}: tanımsız kabul parçası {p!r}").format(yer=yer, p=p))
 
 
@@ -228,6 +240,19 @@ def numaralari_sirala(bolumler, ayrilmis=(), onek_duzelt=False):
     return tuple(yeni_bolumler)
 
 
+def _sartnameler(s, kalemler, sonuclar):
+    """Belgenin referans listesi (Ş.n / Spec. n). KOSULLU_SARTNAMELER {sıra no: koşul}: satır
+    yalnız koşula uyan kalem varsa listelenir (V-P7-9 b: DIN 30670-1 yalnız DIN kalemli siparişte).
+    Koşullu satırlar listenin sonunda olmalı: öncekilerin numarası hiçbir siparişte kaymaz."""
+    kosullu = getattr(s, "KOSULLU_SARTNAMELER", {})
+    n = len(s.SARTNAMELER)
+    if set(kosullu) != set(range(n - len(kosullu) + 1, n + 1)):
+        raise SablonHatasi(_("{AD}: koşullu referans satırları listenin sonunda olmalı ({d})")
+                           .format(AD=s.AD, d=sorted(kosullu)))
+    return [m for i, m in enumerate(s.SARTNAMELER, 1)
+            if i not in kosullu or _kapsam(kosullu[i], kalemler, sonuclar, f"{s.AD} Ş.{i}")]
+
+
 def _hesapla(k):
     try:
         return boru_hesapla(BoruGirdisi(k.psl, k.grade, k.D, k.t, k.boy_m, k.amac))
@@ -236,12 +261,17 @@ def _hesapla(k):
 
 
 def olustur(sablon, baslik, kalemler, onek_duzelt=False, *, firma, basinc_iki_ondalik=False,
-            mandrel_kararlari=None):
+            mandrel_kararlari=None, sayisal=None, ekstruzyon=None):
     """firma: belgeyi üreten firmanın adı (ayardan); şablondaki {firma} yer tutucusunu doldurur
     ve Dokuman.firma olur. Boşsa ValueError (sessiz yer tutucu yok). basinc_iki_ondalik (V-K-1) ve
-    mandrel_kararlari belge düzeyi ortamla bloklara iner (karar.py hesaplar)."""
+    mandrel_kararlari belge düzeyi ortamla bloklara iner (karar.py hesaplar). sayisal (Plan 5c-4b):
+    sayisal.hazirla kancası; standart sonuçlara şartname değerlerini metin kurulmadan ÖNCE yazar
+    (kalemler, sonuclar, dil, şablonun şartname sayısı) → sonuçlar. ekstruzyon (V-P7-6): firma
+    ayarındaki ekstrüzyon yöntemi (None → varsayılan sarma); yalnız o yöntemin soyulma satırı yazılır
+    ve DIN kalemli belgede Dokuman.ekstruzyon olur."""
     firma = ad_dogrula(firma)
-    ortam = _Ortam(firma, basinc_iki_ondalik, mandrel_kararlari)
+    ortam = _Ortam(firma, basinc_iki_ondalik, mandrel_kararlari,
+                   ekstruzyon=KAPL.ekstruzyon_dogrula(ekstruzyon))
     s = sablon_modulu(sablon)
     kalemler = tuple(kalemler)
     nolar = [k.no for k in kalemler]
@@ -250,6 +280,9 @@ def olustur(sablon, baslik, kalemler, onek_duzelt=False, *, firma, basinc_iki_on
     if nolar != sorted(set(nolar)):
         raise ValueError(_("kalem numaraları tekil ve artan olmalı: {nolar}").format(nolar=nolar))
     sonuclar = tuple(_hesapla(k) for k in kalemler)
+    sartnameler = _sartnameler(s, kalemler, sonuclar)
+    if sayisal is not None:
+        sonuclar = tuple(sayisal(kalemler, sonuclar, s.DIL, len(sartnameler)))
     bolumler = []
     for sira, b in enumerate(s.BOLUMLER, 1):
         for anahtar in ("no", "baslik"):
@@ -267,7 +300,8 @@ def olustur(sablon, baslik, kalemler, onek_duzelt=False, *, firma, basinc_iki_on
         if "uret" in b:
             if b["uret"] not in URETECLER:
                 raise SablonHatasi(_("{yer}: tanımsız üretici '{d}'").format(yer=yer, d=b['uret']))
-            satirlar = _kalemli([k.no for k in ks], URETECLER[b["uret"]], b, ks, rs, s.DIL)
+            satirlar = _kalemli([k.no for k in ks], URETECLER[b["uret"]], b, ks, rs, s.DIL,
+                                **{a: getattr(ortam, a) for a in URETEC_EK.get(b["uret"], ())})
         for d in b.get("satirlar", ()):
             kontrol = _kontrol(s.AD, d)
             yeni = tuple(dataclasses.replace(x, kontrol=kontrol)
@@ -286,8 +320,10 @@ def olustur(sablon, baslik, kalemler, onek_duzelt=False, *, firma, basinc_iki_on
         bolumler.append(Bolum(b["no"], baslik_metni, satirlar))
     return Dokuman(format=s.FORMAT, dil=s.DIL, sablon=s.AD, baslik=baslik,
                    kalemler=kalemler, sonuclar=sonuclar,
-                   sartnameler=tuple(Sartname(i, m) for i, m in enumerate(s.SARTNAMELER, 1)),
+                   sartnameler=tuple(Sartname(i, m) for i, m in enumerate(sartnameler, 1)),
                    bolumler=numaralari_sirala(bolumler,
                                               getattr(s, "AYRILMIS_BOLUMLER", ()),
                                               onek_duzelt),
-                   notlar=tuple(ortam.notlar), firma=firma)
+                   notlar=tuple(ortam.notlar), firma=firma,
+                   ekstruzyon=(ortam.ekstruzyon if any(KAPL.kalem_standardi(k) == KAPL.DIN_30670
+                                                      for k in kalemler) else None))

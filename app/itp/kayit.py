@@ -24,17 +24,20 @@ from datetime import date, datetime
 
 from app import kimlik
 from app.musteri import buyuk_harfle_baslat, kati_anahtar
-from app.itp import goruntu
+from app.itp import denetim_kodu as DK, goruntu, kaplama as KAPL, sayisal
 from app.itp.aralik import EslesmeHatasi
 from app.itp.dokuman import Baslik, Dokuman, Kalem
-from app.itp.karar import (MANDREL_SUTUN, basinc_iki_ondalik, mandrel_girdisi_gecerli,
-                           mandrel_kararlari)
+from app.itp.karar import (MANDREL_SUTUN, SAYISAL_SUTUN, basinc_iki_ondalik,
+                           mandrel_girdisi_gecerli, mandrel_kararlari, sayisal_kalem_gecerli)
 from app.itp.kontrol import KONTROLLER
+from app.itp.kriter_katalog import kriterleri
+from app.itp.siparis_secim import DUZELTME_SUTUNLARI
+from app.itp.sartname import SartnameHatasi, sayisal_deger_dogrula, yabanci_mesaji, yabanci_secim
 from app.itp.olustur import olustur
 from app.itp.uygula import CakismaSorusu, CeviriSorusu, UygulamaHatasi, uygula
 from app.itp.yer_tutucu import MandrelSorusu, SablonHatasi
 from app.search_utils import tr_fold
-from app.dil import _
+from app.dil import N_, _
 
 TASLAK, ONAYLI, REVIZE = "taslak", "onayli", "revize"
 KILITLI = (ONAYLI, REVIZE)
@@ -44,6 +47,11 @@ ALANLAR = ("no", "rev", "rev_sira", "durum", "baslik", "sablon", "kalemler", "on
 
 class KayitHatasi(Exception):
     """Kural ihlali; mesaj kullanıcıya gösterilir."""
+
+
+class YetkiYok(KayitHatasi):
+    """Rol bu işleme yetmiyor (ör. kilitli revizyonu Yönetici dışında silmek). Masaüstünde diğer
+    kural hataları gibi mesaj; tablet sunucusu 403 verir (Plan 5d-3)."""
 
 
 OZEL_AD = "musteri_ozel_ad"
@@ -286,6 +294,16 @@ def musteri_kontrol(veri, musteriler):
                             "yeniden seçin.").format(ad=kart["ad"]))
 
 
+def sartname_musteri_kontrol(veri, sartname_kayitlari):
+    """Kullanıcı kararı 2026-12-07 (V-5c4c-10 / V-5d2-23): siparişte yalnız siparişin müşterisinin
+    şartnameleri seçili olabilir; başka müşterinin ya da müşterisiz şartnamesi seçiliyse kayıt
+    yazılmaz (adları mesajda). sartname_kayitlari: id → kayıt. Taslak yazmalarında (kaydet, aktarım,
+    onay, yeni / kopya kayıt) veritabanı katmanı çağırır; kilitli kayıt ve yeni rev denetlenmez."""
+    adlar = yabanci_secim(veri.get("sartnameler", []), sartname_kayitlari, veri.get("musteri_id"))
+    if adlar:
+        raise KayitHatasi(yabanci_mesaji(adlar))
+
+
 OZEL_SUTUNLAR = ("karakteristik", "kabul", "frekans", "sorumlu", "kayit", "denetim")
 CEVIRI_SUTUNLARI = OZEL_SUTUNLAR + ("aktivite", "gerekce", "yeni_bolum")
 
@@ -302,9 +320,36 @@ def _secim_kontrol(sec):
         raise KayitHatasi(_("Şartname seçimi biçimi geçersiz."))
 
 
+_SAYISAL_KARAR_ANAHTARLARI = {"kontrol", "sutun", "kriter", "kalem", "deger", "kaynak", "madde"}
+
+
+def _sayisal_karar_gecerli(o):
+    """5c-4 §2.4 (karar.SAYISAL_SUTUN): değer ya kendi sayısı ya da seçilen şartname maddesi."""
+    d = o.get("deger")
+    # V-5c4d-6: en uçlar birleşimi kararı `birlesim: True` taşır (motor ⚠ not yazar)
+    birlesim = (set(o) == _SAYISAL_KARAR_ANAHTARLARI | {"birlesim"} and o["birlesim"] is True
+                and isinstance(d, dict) and "madde" not in d)
+    if not ((set(o) == _SAYISAL_KARAR_ANAHTARLARI or birlesim) and o.get("kaynak") == "siparis"
+            and o.get("madde") is None and isinstance(o.get("kontrol"), str)
+            and isinstance(o.get("kriter"), str)
+            and sayisal_kalem_gecerli(o.get("kalem")) and isinstance(d, dict)):
+        return False
+    if "madde" in d:
+        m = d["madde"]
+        return (set(d) == {"madde"} and isinstance(m, list) and len(m) == 2 and _tam_sayi(m[0])
+                and isinstance(m[1], str) and bool(m[1])
+                and o.get("kriter") in kriterleri(o.get("kontrol")))
+    try:
+        sayisal_deger_dogrula(o.get("kontrol"), o.get("kriter"), d)
+    except SartnameHatasi:
+        return False
+    return o.get("kriter") in kriterleri(o.get("kontrol"))
+
+
 def _siparis_ozel_kontrol(oz):
     """5c-1: hücre kararı ("madde": None; sütun OZEL_SUTUNLAR) ya da çeviri cevabı
-    ("madde": [şartname id, madde id]; sütun CEVIRI_SUTUNLARI)."""
+    ("madde": [şartname id, madde id]; sütun CEVIRI_SUTUNLARI). denetim_ucuncu / denetim_musteri
+    yalnız hedefli kararda, iki dilde aynı geçerli kodla."""
 
 
     def gecerli(o):
@@ -312,11 +357,24 @@ def _siparis_ozel_kontrol(oz):
             return False
         if o.get("sutun") == MANDREL_SUTUN:
             return mandrel_girdisi_gecerli(o)
+        if o.get("sutun") == DK.AYAR_SUTUN:           # sipariş geneli denetim ayarı (V-3P-1 d)
+            return DK.ayar_gecerli(o)
+        if o.get("sutun") == SAYISAL_SUTUN:
+            return _sayisal_karar_gecerli(o)
         m = o.get("madde")
         metin = o.get("metin")
         hedefli = "satir" in o or "sira" in o          # 5c-3: satır düzeltmesi
         if hedefli and not (m is None and isinstance(o.get("satir"), str)
                             and _tam_sayi(o.get("sira")) and o["sira"] >= 0):
+            return False
+        if o.get("sutun") in DK.DENETIM_SUTUNLARI:     # 3rd party / müşteri kodu (V-3P-12)
+            yok = o.get("yok") is True      # açık boş istisna: yalnız bu biçimde boş kod kabul
+            return (hedefli and m is None and "tasinan" not in o
+                    and ("yok" not in o or yok)
+                    and o.get("kontrol") in KONTROLLER and o.get("kaynak") == "siparis"
+                    and isinstance(metin, dict) and metin.get("tr") == metin.get("en")
+                    and (metin.get("tr") == "" if yok else DK.gecerli(metin.get("tr"))))
+        if "yok" in o:                                # açık boş istisna yalnız denetim kodu sütunlarında
             return False
         t = o.get("tasinan")                          # yedek satır çelişkisinin kaynağı (O-2b)
         if "tasinan" in o and not (m is None and not hedefli and isinstance(t, list) and t
@@ -325,16 +383,20 @@ def _siparis_ozel_kontrol(oz):
         return (o.get("kontrol") in KONTROLLER and o.get("kaynak") == "siparis"
                 and isinstance(metin, dict)
                 and all(isinstance(metin.get(d), str) for d in ("tr", "en"))
-                and (o.get("sutun") in OZEL_SUTUNLAR if m is None else
+                # O-1: hedefli düzeltme yalnız düzeltme sütunlarında (karakteristik hedefin anahtarı)
+                and (o.get("sutun") in (DUZELTME_SUTUNLARI if hedefli else OZEL_SUTUNLAR)
+                     if m is None else
                      isinstance(m, list) and len(m) == 2 and _tam_sayi(m[0])
                      and isinstance(m[1], str) and o.get("sutun") in CEVIRI_SUTUNLARI))
-    if not (isinstance(oz, list) and all(gecerli(o) for o in oz)):
+    if not (isinstance(oz, list) and all(gecerli(o) for o in oz)
+            and sum(1 for o in oz if o.get("sutun") == DK.AYAR_SUTUN) <= 1):   # ayar_oku ilkini alır
         raise KayitHatasi(_("Siparişe özel değer biçimi geçersiz."))
 
 
-def dokuman_uret(veri, firma, sartname_kayitlari=None, musteriler=None):
+def dokuman_uret(veri, firma, sartname_kayitlari=None, musteriler=None, ekstruzyon=None):
     """firma: ayardaki firma adı; yalnız taslak yeniden oluşturulurken kullanılır (kilitli
-    belge görüntüsündeki adla kalır). sartname_kayitlari: şartname kayıt id → kayıt (5c-1); seçim
+    belge görüntüsündeki adla kalır). ekstruzyon: firma ayarındaki ekstrüzyon yöntemi (V-P7-6;
+    None → varsayılan); firma adı gibi yalnız taslakta kullanılır. sartname_kayitlari: şartname kayıt id → kayıt (5c-1); seçim
     varken verilmezse UygulamaHatasi (sessiz atlama yok). musteriler: kart id → kart (yalnız "ad");
     KURUM_AŞ iki ondalık kuralı kart adına bakar (`iki_ondalik_adi`)."""
     if kilitli(veri):
@@ -348,13 +410,18 @@ def dokuman_uret(veri, firma, sartname_kayitlari=None, musteriler=None):
         raise UygulamaHatasi(_("Şartname kayıtları verilmedi; şartnameli doküman üretilemez "
                                "(program hatası)."))
     try:
-        d = olustur(sablon, baslik, kalemler, onek_duzelt=onek, firma=firma,
+        d = olustur(sablon, baslik, kalemler, onek_duzelt=onek, firma=firma, ekstruzyon=ekstruzyon,
                     basinc_iki_ondalik=basinc_iki_ondalik(veri.get("sartnameler"),
                                                           sartname_kayitlari,
                                                           iki_ondalik_adi(veri, musteriler)),
-                    mandrel_kararlari=mandrel_kararlari(veri["siparis_ozel"]))
+                    mandrel_kararlari=mandrel_kararlari(veri["siparis_ozel"]),
+                    sayisal=sayisal.hazirla(veri.get("sartnameler"), sartname_kayitlari,
+                                            veri["siparis_ozel"]))
     except MandrelSorusu as e:                   # soru yalnız ekranda sorulur (V-K-2b)
         raise UygulamaHatasi(_("Cevaplanmamış mandrel sorusu var ({s}); kaydı açıp «Oluştur»da "
+                               "cevaplayın.").format(s=e)) from None
+    except sayisal.SayisalCakismaSorusu as e:    # 5c-4b: soru yalnız ekranda sorulur
+        raise UygulamaHatasi(_("Cevaplanmamış şartname sorusu var ({s}); kaydı açıp «Oluştur»da "
                                "cevaplayın.").format(s=e)) from None
     try:
         return uygula(d, veri.get("sartnameler", []), sartname_kayitlari or {},
@@ -394,22 +461,38 @@ def aktarim_kaydi(veri, dokuman):
     return dict(veri, son_aktarim=goruntu.yaz(dokuman))
 
 
-def _kilit_goruntusu(veri, firma, sartname_kayitlari=None, musteriler=None):
+def _kilit_goruntusu(veri, firma, sartname_kayitlari=None, musteriler=None, ekstruzyon=None):
     return veri["son_aktarim"] or goruntu.yaz(dokuman_uret(veri, firma, sartname_kayitlari,
-                                                           musteriler))
+                                                           musteriler, ekstruzyon))
 
 
 def _excel_icerigi(d):
     """Dokümanın Excel'e giren kısmı: notlar ve satır izleri önizlemeye özgüdür ve arayüz diline
-    göre yazılır (doğrulama ORTA-1); karşılaştırmaya girmez."""
+    göre yazılır (doğrulama ORTA-1); karşılaştırmaya girmez. Kalemin kaplama standardı etkin
+    değeriyle karşılaştırılır: şema 12 göçü alanı açıkça yazar, eski aktarım görüntüsünde alan yok
+    (None = varsayılan; kod partisi G) — aynı belgedir."""
     if not isinstance(d, Dokuman):
         raise goruntu.GoruntuHatasi(_("Kayıtlı anlık görüntü bozuk; Excel üretilemez."))
-    return dataclasses.replace(d, notlar=(), bolumler=tuple(
+    kalemler = tuple(dataclasses.replace(k, dis_kaplama_standardi=KAPL.kalem_standardi(k))
+                     for k in d.kalemler)
+    return dataclasses.replace(d, kalemler=kalemler, notlar=(), bolumler=tuple(
         dataclasses.replace(b, satirlar=tuple(dataclasses.replace(s, izler=())
                                               for s in b.satirlar)) for b in d.bolumler))
 
 
-def aktarimdan_sonra_degisti(veri, firma, sartname_kayitlari=None, musteriler=None):
+# V-K-4: onaydan önce sorulan metin (masaüstü ve tablet aynı metni sorar; Plan 5d-3)
+AKTARIM_FARKI = N_(
+    "Bu kaydın bugün oluşturulan dokümanı son Excel aktarımından farklı (kayıt, seçili "
+    "şartname, firma adı ya da standart verisi değişmiş olabilir). Onayda kilitlenen, "
+    "müşteriye giden son Excel aktarımıdır; sonraki değişiklikler kilitli revizyona "
+    "girmez.\n\n"
+    "Değişiklikler müşteriye gittiyse önce kaydı açıp yeniden Excel'e aktarın.\n\n"
+    "Yine de son aktarım kilitlenerek onaylansın mı?"
+)
+
+
+def aktarimdan_sonra_degisti(veri, firma, sartname_kayitlari=None, musteriler=None,
+                             ekstruzyon=None):
     """Taslağın bugün oluşturulan dokümanı son Excel aktarımından farklı mı (2026-11-10)? Onayda
     kilitlenen görüntü son aktarımdır; sonraki değişiklik kilide girmez, ekran bunu onaydan önce
     sorar. Karşılaştırılan Excel'e giren içeriktir (kayıt, seçili şartname, firma adı ya da standart
@@ -419,22 +502,30 @@ def aktarimdan_sonra_degisti(veri, firma, sartname_kayitlari=None, musteriler=No
     if kilitli(veri) or not veri["son_aktarim"]:
         return False
     try:
-        return (_excel_icerigi(dokuman_uret(veri, firma, sartname_kayitlari, musteriler))
+        return (_excel_icerigi(dokuman_uret(veri, firma, sartname_kayitlari, musteriler,
+                                            ekstruzyon))
                 != _excel_icerigi(goruntu.oku(veri["son_aktarim"])))
     except (UygulamaHatasi, EslesmeHatasi, SablonHatasi, goruntu.GoruntuHatasi, ValueError,
             TypeError):
         return True
 
 
-def onayla(veri, tarih, not_, kim, firma, sartname_kayitlari=None, musteriler=None):
-    if veri["durum"] != TASLAK:
-        raise KayitHatasi(_("Yalnız taslak revizyon onaylanabilir."))
+def onay_tarihi_kontrol(tarih):
+    """Onay tarihi GG.AA.YYYY (masaüstü ve tablet; Plan 5d-3). Döner: kırpılmış tarih."""
     try:
         datetime.strptime(tarih.strip(), "%d.%m.%Y")
     except ValueError:
         raise KayitHatasi(_("Onay tarihi GG.AA.YYYY olmalı ('{tarih}').").format(tarih=tarih)) from None
+    return tarih.strip()
+
+
+def onayla(veri, tarih, not_, kim, firma, sartname_kayitlari=None, musteriler=None,
+           ekstruzyon=None):
+    if veri["durum"] != TASLAK:
+        raise KayitHatasi(_("Yalnız taslak revizyon onaylanabilir."))
+    onay_tarihi_kontrol(tarih)
     return dict(veri, durum=ONAYLI,
-                goruntu=_kilit_goruntusu(veri, firma, sartname_kayitlari, musteriler),
+                goruntu=_kilit_goruntusu(veri, firma, sartname_kayitlari, musteriler, ekstruzyon),
                 onay={"tarih": tarih.strip(), "not": not_.strip(), "kaydeden": kim})
 
 
@@ -444,6 +535,11 @@ def en_yuksek_mi(kayitlar, veri):
                                    if tr_fold(r["no"].strip()) == no)
 
 
+def rev_sorulur(veri):
+    """Yeni rev'de kullanıcıdan rev istenir mi (rev sayısal değilse; masaüstü ve tablet)."""
+    return not veri["rev"].strip().isdigit()
+
+
 def _sonraki_rev(rev):
     r = rev.strip()
     if not r.isdigit():
@@ -451,7 +547,8 @@ def _sonraki_rev(rev):
     return str(int(r) + 1).zfill(len(r))
 
 
-def yeni_rev(kayitlar, veri, yeni_rev=None, *, firma, sartname_kayitlari=None, musteriler=None):
+def yeni_rev(kayitlar, veri, yeni_rev=None, *, firma, sartname_kayitlari=None, musteriler=None,
+             ekstruzyon=None):
     """musteriler (kart id → kart) verilirse yeni taslak kartın güncel adını (özel ad varsa onu,
     V-M-31) alır (Y-1b); yazma yolundaki asıl denetim `Database.itp_yeni_rev` içindeki
     musteri_kontrol'dür."""
@@ -465,7 +562,8 @@ def yeni_rev(kayitlar, veri, yeni_rev=None, *, firma, sartname_kayitlari=None, m
         yeni = musteri_adini_esitle(yeni, musteriler)
     kaydet_kontrol(kayitlar, yeni, aile=False)
     eski = None if kilitli(veri) else dict(
-        veri, durum=REVIZE, goruntu=_kilit_goruntusu(veri, firma, sartname_kayitlari, musteriler))
+        veri, durum=REVIZE, goruntu=_kilit_goruntusu(veri, firma, sartname_kayitlari, musteriler,
+                                                     ekstruzyon))
     return eski, yeni
 
 
@@ -549,12 +647,13 @@ def kopyala(kayitlar, veri, yeni_no, musteriler=None):
 
 
 def sil_kontrol(veri, rol, gerekce):
+    """rol None = sistem (testler, araçlar). Rol ihlali YetkiYok, eksik gerekçe KayitHatasi."""
     if veri["durum"] == TASLAK:
         if rol is not None and not kimlik.yetkili(rol, kimlik.DUZENLEYICI):
-            raise KayitHatasi(_("Taslağı silmeye yetkiniz yok."))
+            raise YetkiYok(_("Taslağı silmeye yetkiniz yok."))
         return
     if rol is not None and rol != kimlik.YONETICI:
-        raise KayitHatasi(_("Kilitli revizyonu yalnız yönetici silebilir."))
+        raise YetkiYok(_("Kilitli revizyonu yalnız yönetici silebilir."))
     if not gerekce.strip():
         raise KayitHatasi(_("Kilitli revizyon silinirken gerekçe zorunludur."))
 

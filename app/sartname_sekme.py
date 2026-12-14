@@ -9,9 +9,9 @@ kalıcı kimliği (id, sürüm) diyaloglardan önce alınır: liste yenilense de
 """
 import os
 
-from PyQt6.QtCore import QUrl
-from PyQt6.QtGui import QDesktopServices
-from PyQt6.QtWidgets import (QHBoxLayout, QHeaderView, QInputDialog, QLineEdit, QMessageBox,
+from PySide6.QtCore import QUrl
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import (QHBoxLayout, QHeaderView, QInputDialog, QLineEdit, QMessageBox,
                              QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem,
                              QVBoxLayout, QWidget)
 
@@ -24,7 +24,8 @@ from .search_utils import tr_fold
 from .widgets import page_header
 from .dil import N_, _
 
-SUTUNLAR = (N_("Kurum"), N_("Şartname adı"), N_("Tür"), N_("No"), N_("Rev"), N_("Durum"))
+SUTUNLAR = (N_("Kurum"), N_("Şartname adı"), N_("Tür"), N_("No"), N_("Rev"), N_("Durum"),
+            N_("Müşteri"))
 _YAZMA_HATALARI = (S.SartnameHatasi, CakismaHatasi, YetkiHatasi, VeritabaniHatasi)
 
 
@@ -43,7 +44,8 @@ class SartnameSekme(QStackedWidget):
         self.liste = self._liste_kur()
         self.editor = SartnamePage(mesaj=self._mesaj, rol=self.rol, on_kaydet=self._kaydet,
                                    on_listeye_don=self.listeye_don, on_duzelt=self._duzelt,
-                                   girdi=lambda *a: self.girdi(*a))
+                                   girdi=lambda *a: self.girdi(*a),
+                                   musteriler=db.musteri_sozlugu, on_musteri_ata=self._musteri_ata)
         self.addWidget(self.liste)
         self.addWidget(self.editor)
         self.refresh()
@@ -108,12 +110,17 @@ class SartnameSekme(QStackedWidget):
                                      -kayitlar[i]["rev_sira"]))
         self._satir_indeks = sira
         self.tablo.setRowCount(0)
+        kartlar = self.db.musteri_sozlugu()
         for i in sira:
             v = kayitlar[i]
             r = self.tablo.rowCount()
             self.tablo.insertRow(r)
+            kart = kartlar.get(v["musteri_id"])
+            # müşterisiz şartname hiçbir siparişte seçilemez (2026-12-07): açıkça uyarılı
+            musteri = (_("⚠ Müşteri yok") if v["musteri_id"] is None else kart["ad"]
+                       if kart is not None else _("(müşteri kartı {id} yok)").format(id=v["musteri_id"]))
             for c, metin in enumerate((v["kurum"], v["ad"], S.tur_metni(v), v["no"], v["rev"],
-                                       S.durum_metni(v))):
+                                       S.durum_metni(v), musteri)):
                 self.tablo.setItem(r, c, QTableWidgetItem(str(metin)))
         self._suz()
         self._dugmeler()
@@ -222,6 +229,8 @@ class SartnameSekme(QStackedWidget):
         def yaz():
             if self.acik is None:
                 S.kaydet_kontrol(kayitlar, veri)
+                # 2026-12-07 (V-5c4c-10): yeni şartnamenin müşterisi zorunlu
+                S.musteri_kontrol(veri, self.db.musteri_sozlugu(), zorunlu=True)
                 sonuc["kid"] = self.db.add_sartname(veri)
             else:
                 i = self._acik_indeks()
@@ -231,6 +240,34 @@ class SartnameSekme(QStackedWidget):
         if not self._yaz(_("Kaydedilemedi"), yaz):
             return False
         self._acigi_yenile(sonuc["kid"])
+        return True
+
+    def _musteri_ata(self, musteri_id):
+        """Müşterisiz açık kaydın AİLESİNİ (tüm revizyonlar) karta bağlar (2026-12-07); soru ile.
+        Düzenleyicideki kaydedilmemiş girdiler korunur."""
+        try:                                          # O-5: başka cihazda silme _yaz'daki gibi işlenir
+            v = self.db.get_sartname()[self._acik_indeks()]
+            kart = self.db.musteri_sozlugu().get(musteri_id)
+            if kart is None:
+                raise CakismaHatasi(_("Müşteri kartı başka bir cihazda silinmiş."))
+        except CakismaHatasi as e:
+            self._mesaj("hata", _("Müşteri atanamadı"), str(e))
+            self.refresh()
+            return False
+        ad = kart["ad"]
+        if not self._mesaj("soru", _("Müşteriyi ata"), _(
+                "{d} şartnamesinin bütün revizyonları {ad} müşterisine atansın mı? Sonra yalnız "
+                "{ad} siparişlerinde seçilebilir; müşteri buradan yeniden değiştirilemez.")
+                .format(d=f"{v['kurum']} / {v['ad']}", ad=ad)):
+            return False
+        durum, degisti = self.editor.durum(), self.editor.degisti
+        if not self._yaz(_("Müşteri atanamadı"), lambda: self.db.sartname_musteri_ata(
+                self._acik_indeks(), musteri_id, anahtar=self.acik)):
+            return False
+        self._acigi_yenile(self.acik[0])
+        if degisti:
+            self.editor.durumu_yukle(dict(durum, musteri_id=musteri_id))
+            self.editor.degisti = True
         return True
 
     def _duzelt(self, veri, gerekce):

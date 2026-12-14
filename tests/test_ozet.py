@@ -67,6 +67,7 @@ def test_dikkat_onceligi_ve_sekmeler():
     assert {SEKME["cert"], SEKME["pqr"], SEKME["std"], SEKME["wps"]} <= sekmeler
     metin = " ".join(x["metin"] for x in d)
     assert "API 5L" in metin and "süresi dolmuş" in metin
+    assert "standartta güncelleme var" in metin and "yeni sürüm" not in metin
 
 
 def test_uzun_ad_listesi_kisaltilir():

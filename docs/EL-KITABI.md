@@ -13,14 +13,14 @@ geçen kelimeleri açıklar.
 ## 1. Program ne yapar?
 
 Spiral kaynaklı çelik boru üreten bir fabrikanın kalite birimi için masaüstü uygulaması
-(Windows, Python 3.13, PyQt6). Beş iş yapar:
+(Windows, Python 3.13, PySide6). Beş iş yapar:
 
 | İş | Ekranda | Kodda |
 |---|---|---|
 | Kaynak prosedürleri: WPS ve PQR kayıtları, paso parametreleri, kaynak şematiği çizimi | WPS, PQR sekmeleri | `pages.py`, `dialogs.py`, `diagram.py` |
 | Dış kaynaklı standartların güncelliği: ASME, API, EN ISO vb. için en son sürüm Gemini + Google aramayla bulunur | Standartlar sekmesi | `standards_check.py` |
 | Sertifika takibi: geçerlilik tarihi, "yakında dolacak / doldu" uyarısı | Sertifikalar sekmesi | `pages.py`, `database.cert_status` |
-| ITP (Inspection and Test Plan, İngilizce) ve Kalite Planı (KP, Türkçe) üretimi: sipariş kalemlerinden API 5L ve ISO 21809 kabul kriterleri hesaplanır, Excel'e yazılır, siparişler revizyonlu saklanır | ITP sekmesi | `app/itp/`, `itp_page.py`, `itp_sekme.py` |
+| ITP (Inspection and Test Plan, İngilizce) ve Kalite Planı (KP, Türkçe) üretimi: sipariş kalemlerinden API 5L, ISO 21809 ve DIN 30670-1 kabul kriterleri hesaplanır, Excel'e (arka planda) yazılır, siparişler revizyonlu saklanır | ITP sekmesi | `app/itp/`, `itp_page.py`, `itp_sekme.py` |
 | Tablet erişimi: aynı veriyi yerel ağda tabletten okuma ve yazma | tarayıcı / APK | `sunucu.py`, `tablet/web/`, `tablet/android/` |
 
 Kullanıcı ve yetki sistemi her şeyin üstündedir: Yönetici, Düzenleyici, Okuyucu. Her kayıt
@@ -29,9 +29,9 @@ değişikliği kim, ne zaman, önce ve sonra bilgisiyle kaydedilir.
 ## 2. Çalıştırma ve test
 
 ```bash
-pip install PyQt6 requests openpyxl
+pip install PySide6 requests openpyxl
 python main.py                                   # masaüstü (gerçek veriyle çalışır!)
-python -m pytest tests -q -p no:cacheprovider    # bütün testler, yaklaşık 2 dakika
+python -m pytest tests -q -p no:cacheprovider    # bütün testler (tek süreçte uzun sürer; -n auto ile yaklaşık 3 dakika)
 ```
 
 - Testler her zaman `tests` yolu verilerek çalıştırılır. Kök klasörde `arsiv/` altında eski
@@ -64,6 +64,7 @@ QUALITY PROGRAM/
 ├── app/                    uygulama
 │   ├── database.py         veri katmanı (SQLite): HER YAZMA BURADAN GEÇER
 │   ├── kimlik.py           kullanıcı, şifre, rol, kilit, oturum, güvenlik kaydı (Qt'siz)
+│   ├── cihaz.py            tablet cihaz eşleme kuralları: talep, onay / ret, kaldırma (Qt'siz)
 │   ├── firma.py            firma adı + logo (ayarlar tablosu; Qt'siz)
 │   ├── dil.py, dil_en.py   arayüz dili (_ / N_ / deger) ve İngilizce katalog (Qt'siz)
 │   ├── main_window.py      ana pencere, yan menü, sekme geçişi, 3 sn yenileme
@@ -72,25 +73,29 @@ QUALITY PROGRAM/
 │   ├── widgets.py, theme.py, config.py   ortak arayüz parçaları, iki tema, sabitler
 │   ├── itp_page.py         ITP düzenleyicisi (başlık, kalemler, önizleme, Excel)
 │   ├── itp_sekme.py        ITP sipariş listesi (aç, kopyala, onay, yeni rev, sil)
+│   ├── itp_arka.py         Excel aktarımını arka plan iş parçacığında (QThread) yazar; pencere donmaz
+│   ├── sayi_yazim.py       kullanıcı sayı girişinin tek okuyucusu / yazıcısı: TR virgül ondalık, nokta binlik (Qt'siz)
+│   ├── sayisal_dialog.py   sayısal şartname çakışma penceresi
 │   ├── musteri.py          müşteri kartı kuralları: ad tekilliği, durum, silme, birleştirme (Qt'siz)
 │   ├── musteri_page.py     Müşteriler penceresi: liste, kart, birleştirme (ITP listesinden açılır)
 │   ├── musteri_soru.py     benzer müşteri sorusu (Müşteriler penceresi ve ITP ortak)
 │   ├── tek_ornek.py        masaüstü tek örnek kilidi (aynı bilgisayarda ikinci açılış engeli)
-│   ├── itp/tablet.py       tablet için salt okunur ITP/KP görünümü (özet, önizleme, Excel)
+│   ├── itp/tablet.py       tablet için ITP/KP görünümü (özet, önizleme, Excel indirme)
+│   ├── itp/onizleme.py     Excel kitabından sayfa modeli (hücre, birleşim, dolgu, logo): tablet sayfa önizlemesi
 │   ├── sartname_sekme.py, sartname_page.py   Şartnameler: liste + düzenleyici, madde/grup pencereleri
 │   ├── itp/                ITP motoru, Qt'siz (bkz. §6)
 │   ├── itp/karar.py        ITP belge düzeyi kararları: KURUM_AŞ iki ondalık, mandrel (Qt'siz)
 │   ├── giris_penceresi.py  giriş, ilk kurulum (yönetici) ve şifre değiştirme pencereleri
 │   ├── yonetim_sayfalari.py   yalnız yönetici: Kullanıcılar, Değişiklik kaydı, Firma Bilgileri
+│   ├── cihaz_sayfasi.py    yalnız yönetici: Cihazlar sayfası (stacked 10) + cihaz onay penceresi
 │   ├── standards_check.py  standart sürüm kontrolü (Gemini; haftalık otomatik + elle)
 │   ├── exporter.py, diagram.py   liste Excel aktarımı, WPS birleşim diyagramı çizimi
 │   ├── sunucu.py           tablet sunucusu (HTTPS, port 8765)
 │   ├── ozet.py             ana sayfa özeti (masaüstü ve tablet ortak)
 │   └── search_utils.py     Türkçe harf katlamalı arama
 ├── tests/                  pytest (her modülün test_*.py dosyası)
-├── tools/                  yardımcı araçlar (APK derleme, yönetici kurtarma, örnek çıktı)
-│   ├── readme_ekran_goruntuleri.py   public README ekran görüntüleri (geçici DB + geçici ayar, kurgusal veri, İngilizce arayüz)
-│   └── ice_aktarim/        eski data.json'a Excel içe aktarma betikleri (kalite.db varken çalışmaz)
+├── tools/                  yardımcı araçlar (APK derleme, yönetici kurtarma, örnek çıktı, public kopya)
+│   └── readme_ekran_goruntuleri.py   public README ekran görüntüleri (geçici DB + geçici ayar, kurgusal veri, İngilizce arayüz)
 ├── tablet/
 │   ├── web/                tablet web arayüzü (HTML/CSS/JS, bağımlılıksız)
 │   └── android/            tablet için WebView kabuğu (APK)
@@ -102,6 +107,7 @@ QUALITY PROGRAM/
 │   ├── ornek-cikti/        örnek ITP/KP çıktıları
 │   └── superpowers/        tasarım (specs) ve uygulama planları (plans)
 └── arsiv/                  eski deneme betikleri ve .bak kopyalar (programın parçası değil)
+    └── ice_aktarim/        eski data.json'a Excel içe aktarma betikleri (kalite.db varken çalışmaz; 2026-11-25'te tools/'tan taşındı)
 ```
 
 ## 3.1 Arayüz metni eklerken (TR/EN)
@@ -118,6 +124,16 @@ Program Türkçe ve İngilizce çalışır (`app/dil.py`). Kullanıcıya görün
   kırmızı olur; İngilizce kip duman testi ekranda kalan Türkçe metni de yakalar.
 - `_` bir fonksiyon/çağrı adıdır: "kullanılmayan değişken" için `__` kullanın (`_`
   ataması aynı fonksiyondaki `_()` çağrısını bozar).
+- **Tablet** (2026-11-25): süreç dili masaüstünde `dil.ayarla` ile tek, tablet sunucusunda ise
+  istek başına `with dil.istek_dili(dil):` (contextvars) ayarlanır; `_()` önce isteğin diline
+  bakar. Sunucu metinleri `_()` / `N_()` ile sarılır, aynı katalogdadır. Web arayüzünde
+  (`tablet/web/app.js`) metin `t("Kaydet")`, yer tutuculu `t("{d} kayıt", {d: 5})`, sabit
+  sözlükte `N_("…")` (kullanıldığı yerde `t()`); `index.html` metinleri `data-t="…"`
+  (aria-label için `data-t-aria`). Kayda giden seçmeli değerler yine Türkçe kalır, karşılaştırma
+  ve renk eşlemesi Türkçe değerle yapılır. Kayıt tarihleri (`tarih`, `bitis`, `lastCheck`)
+  ekranda dile göre biçimlenir (`tarihGoster`: tr `GG.AA.YYYY`, en `25 Nov 2026`); kayıtta ve
+  sunucuya giden değer ISO kalır. Unutulursa `tests/test_dil_katalog.py` (web
+  testleri: katalogda yok, yer tutucu uyuşmazlığı, sarılmamış Türkçe metin) kırmızı olur.
 
 ## 4. Önce okunacak beş dosya
 
@@ -144,8 +160,15 @@ Bu sırayla okumak programın iskeletini verir:
   alan eklemek şema değişikliği gerektirmez.
 - Diğer tablolar: `degisiklikler` (her yazmanın kaydı), `kullanicilar`, `oturumlar`,
   `guvenlik` (giriş ve yetki olayları), `cihaz_kilit`, `cihaz_hata` (tablet giriş kilidi),
-  `ayarlar` (firma adı ve logo; `app/firma.py`).
-- **Şema sürümü** `PRAGMA user_version` içinde, şu an `SEMA_SURUMU = 8`. Eski sürümlü dosya
+  `ayarlar` (firma adı, logo ve DIN 30670-1 üretim yöntemi `uretim_yontemleri`; `app/firma.py`),
+  `cihazlar` (tablet cihaz eşleme; `app/cihaz.py`, şema 9).
+- **Şema sürümü** `PRAGMA user_version` içinde, şu an `SEMA_SURUMU = 12` (`app/database.py`; sürüm
+  geçmişi o satırın yorumundadır). Son yükseltmeler: 9 `cihazlar` tablosunu kurar ve bütün tablet
+  oturumlarını siler (masaüstü bir kez "Tablet güvenliği güncellendi" der); 10 eski ITP
+  görüntülerinde `Denetim` alan adını `firma` yapar; 11 şartname kaydına `musteri_id` ekler (göç
+  müşteri kartlarının varsayılan şartname listesinden bağlar, belirsiz kalan müşterisiz kalır); 12 ITP
+  kalemine açık kaplama standardını yazar ve sayısal karar anahtarına kaplama sınıfını ekler
+  (`_kaplama_standardi_gocu`, kod partisi G / K0). Eski sürümlü dosya
   açılınca `_yukselt` önce `yedek/kalite_SEMA<n>_YEDEK_<zaman>.db` yedeğini alır, sonra
   yükseltmeyi tek işlemde yapar: ya hepsi olur ya hiçbiri.
 - Her açılışta günlük yedek: `yedek/auto_kalite_<tarih>.db`, son 14 tanesi tutulur. Bozuk
@@ -186,10 +209,57 @@ Masaüstü ve tablet aynı dosyaya yazar. Bunun güvenli olması üç kavrama da
 - Tablette: `app/sunucu.py` her istekte oturum jetonunu ve rolü denetler. Sunucu modül
   düzeyindeki `database.kayit_ekle/guncelle/sil` fonksiyonlarını çağırır. **Bu fonksiyonlar
   rol denetlemez**; denetim sunucu ucundadır. Sunucu yalnız `wps`, `pqr`, `std`, `cert`
-  bölümlerine yazar (`BOLUMLER`). ITP tablette salt okunur görünür (5d-1: liste, bilgi, önizleme,
-  Excel; sunucu ITP'ye yazmaz); şartname tabletten görünmez (yalnız ITP önizlemesi için iç okuma).
+  bölümlerine yazar (`BOLUMLER`). ITP / KP (5d-1 okuma + 5d-2 düzenleme): Okuyucu liste, bilgi ve
+  önizlemeyi görür; Düzenleyici+ tablette yeni ITP / KP açar, taslağı düzenler, «Oluştur»da soruları
+  cevaplar ve kaydeder (`/api/itp/secenekler`, `{id}/form`, `olustur`, `POST`, `PUT {id}`); satır
+  hücrelerini düzeltir (`POST /api/itp/duzelt`, kaydetmez, kural masaüstüyle ortak). ITP yazması modül düzeyi `kayit_*` ile DEĞİL, `database.itp_ekle_yaz` /
+  `itp_guncelle_yaz` ile yapılır: kurallar (`kayit.ekle_kontrol` / `guncelle_kontrol` / `musteri_kontrol`)
+  yazma işleminin İÇİNDE (`BEGIN IMMEDIATE`) taze okunan listeyle denetlenir; masaüstü `add_itp` /
+  `update_itp` de bu yoldan yazar. Ağır hesap (doküman, Excel) işlem dışında. İstemci `durum`,
+  `rev_sira`, `son_aktarim`, `goruntu`, `onay` gönderemez (400). Onay, yeni rev, kopya ve taslak silme
+  tablette vardır (5d-3: `{id}/onay`, `yeni-rev`, `kopya`, `DELETE {id}`). Müşteriye aktarım
+  (`POST {id}/aktar`) ve kilitli revizyon silme yalnız masaüstündedir: sunucu Yönetici dahil herkese
+  403 verir (kod partisi I); tablette «Excel indir» (`GET {id}/excel`) yerindedir. Kalem sayısı sınırı
+  yoktur, yalnız 1 MB istek sınırı (413). Kaydet, önizleme güncel değilse önce Oluştur'u çalıştırır ve
+  kaydetmez; sunucu formun soru sormadan oluştuğunu `duzenleme.kaydet_denetimi` ile denetler (409).
+  Şartname tabletten görünmez (yalnız ITP formu için seçim satırları).
 - Değişiklik kaydında `kaynak` sütunu yazmanın nereden geldiğini gösterir: `masaustu` ya da
   `tablet`.
+- Tablet cihaz eşleme (spec 2026-11-26, `app/cihaz.py`): tablet ilk açılışta 32 baytlık rastgele
+  **cihaz anahtarı** üretir (`localStorage["cihaz_anahtari"]`) ve girişte gönderir; sunucu yalnız
+  SHA-256 özetini saklar. Şifre doğruysa ve (kullanıcı, cihaz) onaylıysa (son 30 günde kullanılmış)
+  oturum açılır; değilse **202** ile 6 haneli kod + 10 dk geçerli bekleme jetonu döner, tablet
+  `GET /api/cihaz/bekleme` (`X-Bekleme` başlığı) ile 3 sn'de bir sorar. Onayı yalnız **Yönetici**
+  verir: masaüstünde kipli olmayan onay penceresi (3 sn yoklamada, bu oturumda talep başına bir kez)
+  ya da **Cihazlar** sayfası (stacked 10; Onayla / Reddet / Kaldır), tablette onaylı cihazdaki
+  Yönetici için "N cihaz onay bekliyor" şeridi (`GET /api/cihazlar`, `POST /api/cihazlar/<id>/onayla
+  |reddet` gövde `{kod}`; kod farklıysa 409). Karar `BEGIN IMMEDIATE` altında, talep hâlâ bekliyor
+  ve kod aynıysa yazılır (iki Yönetici yarışında yalnız biri). Kaldırma eşlemeyi ve o cihazın
+  oturumlarını (`oturumlar.cihaz = "cihaz:<id>"`) siler. Şifre değişimi / sıfırlama, rol değişimi,
+  devre dışı bırakma bekleyen taleplerin jetonunu da geçersiz kılar. Olaylar `guvenlik` tablosunda
+  (`cihaz_onay_talebi`, `cihaz_onaylandi`, `cihaz_reddedildi`, `cihaz_kaldirildi`).
+- Cihaz güvenliği sertleştirmeleri (kod partisi C, 2026-12-04): kararı verenin oturum cihazı talepteki
+  cihazın aynıysa karar reddedilir (`cihaz.AyniCihaz`, 403); karar anında kararı verenin güncel rolü
+  `BEGIN IMMEDIATE` altında okunur, etkin ve kilitsiz Yönetici değilse `KararYetkisiYok`; tablet
+  girişinde `giris` olayı yalnız oturum açılınca yazılır (202 → `giris_onay_bekliyor`, 429 →
+  `giris_bekletildi`); tablette Vazgeç `DELETE /api/cihaz/bekleme` ile talebi siler
+  (`cihaz_talep_iptal`); doğrulanan şifre özeti kilit altında yeniden karşılaştırılır (`giris_iptal`);
+  reddedilen karar denemeleri `cihaz_karar_reddedildi` olayıyla kaydedilir.
+- Cihaz eşleme güvenlik varsayımları (V-CE-17/18/20, 2026-11-26; kullanıcıya sorulacak): Yönetici
+  **kendi** yeni cihazının talebine tablet API'siyle karar veremez (403; tablet panelinde düğme yerine
+  "masaüstünden onaylayın" notu, `kendi` alanı), masaüstünden onaylar. Kullanıcı başına yeni talep
+  (yeni kod) en erken `cihaz.TALEP_ARALIGI_SN` = 60 sn arayla: daha erken doğru şifreli girişte aynı
+  cihazın bekleyen talebi aynı kod ve kalan süreyle döner (yeni bekleme jetonu; masaüstünde yeni pencere
+  açılmaz), başka cihaz 429 + `kalan_sn` alır. Reddedilen (kullanıcı, cihaz) `RET_BEKLEME_SN` = 15 dk
+  yeni talep açamaz (429). Yönetici bir kullanıcının şifresini **sıfırlayınca** o kullanıcının onaylı
+  cihaz eşlemeleri silinir (olay `cihaz_kaldirildi`, ayrıntıda "şifre sıfırlandı"); kullanıcının kendi
+  şifresini değiştirmesi onaylı cihazları düşürmez.
+- Tablet dili: sunucu her isteği `dil.istek_dili` içinde çalıştırır; dil geçerli oturumun
+  kullanıcısının `kullanicilar.dil` değeridir (masaüstünde seçtiği dil), jetonsuz isteklerde
+  (giriş) `X-Dil` başlığıdır ("tr" / "en"; yoksa ya da geçersizse Türkçe). Tablette menünün
+  altındaki dil düğmesi ("English" / "Türkçe") `PUT /api/ben/dil` ile giriş yapmış kullanıcının
+  kendi dilini değiştirir (her rol; masaüstünde de sonraki girişte o dil açılır). Açık düzenleme formunda kaydedilmemiş değişiklik varsa dil değişmez, "Önce değişiklikleri kaydedin ya da vazgeçin." uyarısı çıkar. `GET /api/katalog` arayüz çeviri sözlüğünü verir (jetonsuz yalnız `?dil=`).
+  Belge çıktıları (ITP/KP önizleme ve Excel) dil değişmez; veritabanına Türkçe değerler yazılır.
 
 ## 6. ITP / Kalite Planı motoru (`app/itp/`)
 
@@ -203,11 +273,11 @@ Sipariş başlığı + kalemler (çap, et, kalite, PSL, kaplama...)
    │
    ▼  hesap.boru_hesapla(BoruGirdisi) → BoruSonucu       her kalem için API 5L kabul kriterleri
    │       veri: veri/api5l_47.py (API 5L 47. baskı tabloları)
-   │             veri/iso21809.py (kaplama kriterleri; kaplama.py okur)
+   │             veri/iso21809.py + veri/din30670.py (kaplama kriterleri; kaplama.py okur)
    ▼  olustur.olustur(sablon, baslik, kalemler) → Dokuman
    │       şablon: sablon/itp_en.py | kp_ciplak.py | kp_kaplama.py
    │       metindeki {yer_tutucu}'lar ve {"blok": ...}'lar yer_tutucu.py ile doldurulur
-   ▼  excel.excel_yaz(dokuman, yol)                     ITP (EN, 2 sayfa) ya da KP (TR) .xlsx
+   ▼  excel.excel_yaz(dokuman, yol)                     ITP (EN, 3 çalışma sayfası) ya da KP (TR) .xlsx
 ```
 
 - **Veri modülleri** (`veri/`) standart tablolarının tek kaynağıdır. Bu dosyalara dokunan
@@ -227,6 +297,28 @@ Sipariş başlığı + kalemler (çap, et, kalite, PSL, kaplama...)
   `hesap.uzama_af` ile et kalınlığı başına hesaplanır (numune genişliği 40 mm, ayar
   `api5l_47.PARAMETRELER`). Frekans hücresi yalnız kısa sıklık taşır; ek şartlar ve atıf kabul
   hücresinin altındadır.
+- **Kaplama standardı ve DIN 30670-1 (Plan 7, kod partisi G / K0):** kalem kaplama standardını açıkça
+  taşır (`Kalem.dis_kaplama_standardi`; seçenekler dış kaplamaya göre `dokuman.DIS_KAPLAMA_STANDARTLARI`:
+  3LPE → ISO 21809-1 / DIN 30670-1, 3LPP → ISO 21809-1, FBE → ISO 21809-2, çıplak → yok; ilki
+  varsayılan; alanı olmayan eski kayıt varsayılanla aynı davranır). Masaüstü kalem tablosunda
+  «Kaplama Standardı» ve «DN» sütunları vardır; standart değişince sınıf / DN / kalınlık sıfırlanır.
+  DIN kaleminde sınıf N / S (Tabelle 1), `dn` (1–4000, yalnız DIN kaleminde) ve kalınlık mm verilir
+  (boş = Tablo 3 n değeri, `kaplama.din_kalinlik`; girilen değer standardın en düşüğünün altındaysa
+  uyarı, engellemez). Epoksi (FBE) kalemde kat kalınlıkları µm girilir («50 + 300», boş = standart;
+  `Kalem.kat_kalinliklari_um`). DIN referans satırı (ITP Spec. 7, KP Ş.6) yalnız DIN kalemli
+  siparişte listelenir (`KOSULLU_SARTNAMELER`). DIN soyulma satırı firmanın ekstrüzyon yöntemine göre
+  basılır (YÖNETİM → Firma Bilgileri, varsayılan sarma; belgede `Dokuman.ekstruzyon`). TR belgede
+  ISO / DIN atıfları «Tablo», EN'de «Table» (`kaplama.atif_dili`). DN ↔ boru çapı eşlemesi için EN 10220
+  PDF'i yok (V-P7-2). Excel Genel Bilgi'de kat girilmiş FBE kalemi «FBE(350µm)» yazılır.
+- **Excel aktarımı arka planda (kod partisi D):** «Excel'e aktar» çalışma kitabını `itp_arka.py`'deki iş
+  parçacığında yazar; aktarım sürerken düğme «Aktarılıyor…» der, sayfa salt okunurdur, listeye dönüş,
+  başka kayıt açma, müşteri onayı, tema / dil değişimi ve pencere kapanışı engellenir («Excel aktarımı
+  sürüyor; bitmesini bekleyin.»). Aktarım sonucu BAŞLARKEN alınan kayıt anahtarına yazılır; dosya yazıldı
+  ama kayda geçmediyse yol ile birlikte tek hata gösterilir (dosyayı müşteriye göndermeyin).
+- **Sayı yazımı (kod partisi B):** kullanıcı sayı girişleri `app/sayi_yazim.py` `sayi_oku` / `sayi_yaz` ile
+  okunur. Türkçe arayüz: virgül ondalık, nokta binlik («1.500» = 1500, «1,5» = 1,5, «2,500» = 2,5); bozuk
+  gruplama («1.5», «12.34») hatadır. İngilizce arayüz tersi. Tablet JS eşi `sayiOku`. Kayıttan alana
+  yüklenen sayı arayüz dilinde yazılır; masaüstü dil geçişinde alan eski dille okunup yeni dilde yazılır.
 - `hesap.excel_round` Excel'in ROUND davranışını taklit eder. Eski Excel çıktılarıyla birebir
   aynı sayılar bu yüzden çıkar; Python'un `round`'u kullanılmaz.
 - Test basıncının gösterimi (V-K-1, S1): belgede yazılan hidrostatik test basıncı, seçili şartnamenin
@@ -261,7 +353,7 @@ Sipariş başlığı + kalemler (çap, et, kalite, PSL, kaplama...)
 
 ### 6.3 Şartname kütüphanesi (Plan 5b): `sartname.py`, `kontrol.py`
 
-- Müşteri ya da idare şartnamelerinin (KURUM_AŞ, KURUM_B, KURUM_C) standarttan farklı istediği
+- Müşteri ya da idare şartnamelerinin (KURUM_AŞ, KURUM_B, örnek proje) standarttan farklı istediği
   maddeler. Her şartname revizyonu `sartname` bölümünde bir kayıttır: `taslak` →
   "Yürürlüğe al" ile `yururlukte` (kilitli); taslaktan yeni rev açılırsa taslak `revize` olur.
 - Her madde bir **kontrol anahtarına** bağlanır (`kontrol.py` içindeki `KONTROLLER`, örn.
@@ -271,12 +363,52 @@ Sipariş başlığı + kalemler (çap, et, kalite, PSL, kaplama...)
 - Arayüz (5b-2a): "Şartnameler" sayfası (`sartname_sekme.py` liste, `sartname_page.py`
   düzenleyici + `MaddeDialog` / `GrupDialog`). Madde penceresi tam doğrular
   (`madde_dogrula(tam=True)`). Kilitli kaydı Yönetici "Gerekçeyle düzelt" ile düzeltir.
-- Başlangıç taslakları (5b-2b): `tools/sartname_baslangic.py`, boş kütüphaneye KURUM_AŞ, KURUM_C, KURUM_B
+- Başlangıç taslakları (5b-2b): `tools/sartname_baslangic.py`, boş kütüphaneye KURUM_AŞ (5120, 5410), KURUM_B
   Genel ve KURUM_B Özel Teknik taslaklarını ekler (içerik `tools/sartname_baslangic/*.json`; kütüphane
   doluysa dokunmaz). Gerçek veride kullanıcı bir kez, program ve tablet sunucusu KAPALIYKEN
   çalıştırır (komut "evet" onayı ister). Belirsiz maddeler
   `docs/ACIK-SORULAR.md` V-5b-*.
+- **Başlangıç taslaklarındaki sayısal maddeler (Plan 5c-4e).** KURUM_AŞ 5120 (21), KURUM_AŞ 5410 (7) ve
+  KURUM_B Özel (9) taslaklarında şartname belgesinde değeri açıkça yazan maddeler `sayisal` olarak da
+  girilidir (id `s1`…; kaynak tablosu `docs/denetim/SAYISAL-MADDE-KAYNAK-2026-12-01.md`: şartname,
+  madde, kriter, değer, sayfa, alıntı; eklenmeyenler nedenleriyle). Karşılığı olan ek satır maddeleri
+  silinmedi; aynı değeri iki kez söylememek için Şartnameler sayfasında okuyup silmek kullanıcı işidir
+  (ACIK-SORULAR V-5c4e-1). **Zaten 5b-2b taslaklarını yüklediyseniz:** program ve tablet sunucusu
+  KAPALIYKEN `python tools/sartname_baslangic.py --sayisal` ("evet" onayı); yalnız TASLAK kayıtlara
+  ekler, mevcut maddelere dokunmaz, kilitli kaydı atlayıp «Yeni rev» ister, tekrar çalıştırmak zararsızdır.
+  Boş kütüphanede eski komut maddeleri zaten içerir.
 - Tasarım: `docs/superpowers/specs/2026-11-01-itp-plan5b-sartname-kutuphanesi-design.md`.
+- **Sayısal maddeler (Plan 5c-4a: model + katalog; motor 5c-4b'de).** Bir `sayisal` madde bir
+  **kritere** değer verir; kriterin anlamı tek yerde, `app/itp/kriter_katalog.py`
+  `SAYISAL_KRITERLER`'dedir (54 kriter: API 5L boru + ISO 21809-1/-2 kaplama). Her kriterde:
+  kontrol anahtarı, tür (`tolerans` dar bant sıkı · `min` büyük sıkı · `maks` küçük sıkı · `aralik`
+  · `yonsuz`), standart birim + izinli birimler ve çevirme katsayıları (ör. `%t`, `%D`, `%L`,
+  `MPa`, `%SMYS`, `µg/cm²`), standart değerin yeri (`BoruSonucu` alanı, ISO 21809 satırı ya da
+  Table 2), gösterim yeri (yer tutucu / blok / üretici) ve standart dayanağı. "Hangi yön sıkı"
+  kullanıcı seçmez; kataloğun yönleri PDF'e karşı iki ajanla doğrulandı
+  (`docs/denetim/KRITER-KATALOGU-PDF-DOGRULAMA-2026-11-27.md`). `KONTROLLER[k]["kriterler"]`
+  katalogdan türetilir; eski `charpy` adı yalnız okunur.
+- Madde alanları: `kriter`, `birim`; değer türe göre `alt` (min) / `ust` (maks) / ikisi (aralık) /
+  `eksi` + `arti` (tolerans, **ikisi de işaretsiz pozitif**) ya da `carpan` (standart değerin katı,
+  ör. "API değerinin %50'si" = 0,5). İsteğe bağlı: `bos_uc` (boş uç "standart" kalır | "sinirsiz"),
+  `cap_aralik` / `et_aralik` (bir uç boş = açık uç) + `cap_dahil` / `et_dahil` (`[alt, üst]`
+  dahil mi; eksik = dahil), `kalite` (kalite listesi), `metin` {tr, en}; kod partisi E1'den: `kesin`
+  (kaplama en az / en çok maddesinde kesin eşitsizlik), `tavan` (formül + tavan), `yalniz_tam_kalinlik`
+  (mandrel maddesi yalnız tam kalınlıkta).
+- İki denetim katmanı: `madde_dogrula` her yazmada **yapıyı** denetler ve eski maddeyi (serbest
+  birim, tolerans için alt/üst) reddetmez — kilitli eski kayıtlar yazılabilir kalır.
+  `madde_dogrula(..., katalog=True)` (yürürlüğe almada; 5c-4c madde penceresinde) ayrıca birimin
+  katalogda olmasını, değer alanının kriter türüne uymasını ve eski adı denetler. Sayı girişi
+  `sartname.sayi_oku` (arkada `app/sayi_yazim.py`, §6.1 «Sayı yazımı»): arayüz dilinin kuralıyla okunur.
+- Siparişe özel sayısal karar (aynı katmanda iki şartname farklı değer verirse cevap):
+  `siparis_ozel`'de `sutun` = `karar.SAYISAL_SUTUN`, `kriter`, `kalem` {D, t, grade}, `deger`
+  (kendi değeri ya da `{"madde": [şartname id, madde id]}`); biçimi `kayit._siparis_ozel_kontrol`
+  denetler, "Sipariş kararlarını temizle" siler. 5c-4b gelene kadar `uygula` hem sayısal maddeyi
+  hem sayısal kararı anlaşılır hatayla reddeder.
+- Doküman modelinde varsayılanlı yeni alanlar: `Iz.kiyas` ("siki" / "gevsek" / "esit" /
+  "karisik" / "kiyassiz"), `BoruSonucu.sartname_degerleri` (`hesap.SartnameDegeri` kayıtları).
+  Eski kilitli görüntüler aynen okunur (fikstür `tests/veri/goruntu_5c4a_oncesi.json`).
+- Tasarım: `docs/superpowers/specs/2026-11-26-itp-plan5c4-sayisal-maddeler-design.md`.
 
 ### 6.4 Şartnamelerin siparişe uygulanması (Plan 5c): `uygula.py`, `siparis_secim.py`
 
@@ -313,8 +445,98 @@ Sipariş başlığı + kalemler (çap, et, kalite, PSL, kaplama...)
 - Önizlemede düzeltme (5c-3): satır seçilip "Hücreyi düzelt…" (düğme / sağ tık). Düzeltme
   `siparis_ozel`'e satır hedefli karar olarak yazılır (`satir` = karakteristik kökü, `sira`);
   motor bunları en son ve yalnız o satıra uygular (`_Is.hedefli_uygula`), yeniden oluşturmada kalır.
+- 3rd Party / müşteri denetim kodu (2026-12-01; kod partisi H, 2026-12-07): aynı pencerede
+  `denetim_ucuncu` / `denetim_musteri` sütunları; kod `app/itp/denetim_kodu.py` ile doğrulanır ve tek
+  biçime getirilir (H, W, SW, R, C, I; birden çok kod eğik çizgiyle «W/R», girişte , / ; kabul; yüzde
+  «W x 10%»; eski «, » kayıtlar aynen geçerli). Sipariş geneli varsayılan: ITP sayfasında «Denetim
+  kodları…» düğmesi (tek `denetim_ayar` girdisi, uygulanmaz olmayan her satıra yazılır); satır
+  istisnası «Hücreyi düzelt…» ile üstüne işlenir ve aynı kontrolün devam satırlarına yayılır; «Denetim
+  yok (varsayılanı uygulama)» kutusu açık boş istisnadır. Kayıt denetimi yalnız hedefli kararda kabul
+  eder; tablet satır istisnasını düzeltir ama sipariş geneli ayarı değiştiremez. KP'de iki sütun
+  varsayılan yoktur; «Denetim kodları…»ta işaretlenince 3'RD PARTY + MÜŞTERİ DENETİMİ sütunları Excel'e
+  eklenir (`Dokuman.kp_denetim_sutunlari`); sütunsuz KP'de müşteri kodu «Excel'e yansımaz» notu düşer.
+- Sayısal maddeler (Plan 5c-4b, boru kriterleri): `sayisal.py` iki aşamalı çalışır. (1) `olustur(...,
+  sayisal=sayisal.hazirla(secim, kayitlar, siparis_ozel))` kancası standart `BoruSonucu`'nu metin
+  kurulmadan ÖNCE değiştirir: kalem başına K10 (çap / et aralığı, açık uç + dahil bayrağı, kalite
+  listesi), katman (sipariş > özel > genel; ezilene not), birim çevirme (`kriter_katalog.standart_birime`,
+  yalnız kanonik birim; kayıttaki birim kanonik değilse anlaşılır hata), çarpan (standart × c),
+  Table 11 dipnot a (et eksi toleransı daralınca «standart kalır» artı uç bant korunacak kadar büyür),
+  Charpy enerjisi tam boy J sayılır ve alt boy numuneye 9.8.1.1 ile ölçeklenir, ortalamadan tekil
+  yeniden türetilir; kıyas Table 8 tam boy değerle (V-5c4-36).
+  Uygulanan değer `BoruSonucu.sartname_degerleri`'ne (`SartnameDegeri`: standart, uygulanan, ifade,
+  madde, kıyas) yazılır; formül yer tutucuları (`et_formul`, `cap_*_formul`, `oval_*_formul`,
+  `dogrusallik`) ve bloklar (`et_min_max`, `cap_*`, `cevre_govde`, `ovallik_mm`, `test_basinci`,
+  `charpy`, `mandrel`, yeni `tutma_suresi`, `cvn_sicaklik`) aynı değerden yazar (dokümanda yalnız
+  şartname değeri; V-5c4-8). (2) `uygula` çözümü standart sonuçlardan yeniden hesaplar; doküman
+  farklıysa (kanca verilmemiş) program hatası. Satıra `Iz(etki="sayisal", sutun=kriter, kiyas)`,
+  kabul atfına "Ş.n madde" ve notlar (`aralik_disi`, `ezildi`, `karsiligi_yok`, `uyari`) eklenir.
+- Motor kuralları (kod partisi E1, 2026-12-07): et eksi toleransı Table 11'den küçük verilince kütle artı
+  toleransı API 5L 47 9.14.2'ye göre yüzde puanı kadar büyür (`sayisal.kutle_artisi`); şartname eksi ve
+  artıyı birlikte verirse dipnot a uygulanmaz; `p_tavan` API test basıncının altındaysa iz «gevşek» ve
+  not; aralık çakışmasında varsayılan aday en uçlar birleşimidir (seçilirse karara `birlesim` işareti
+  yazılır); `kesin` / `tavan` / `yalniz_tam_kalinlik` alanları motorda işlenir. Madde penceresinde çarpan
+  ORAN olarak girilir (0,75) ve 10 ve üstü onay ister; sayısal maddeye TR / EN açıklama metni girilir.
+- Sayısal karar anahtarı (kod partisi G / K0): kaplama kriterlerinde (D, t, kalite, sınıf), API 5L
+  boru kriterlerinde (D, t, kalite) (`karar.sayisal_anahtari`, `sinif_anahtarli`); aynı D / t / kalitede
+  A ve B sınıflı kalemlerde boru çakışması tek kez sorulur. Kaplama kriteri için çakışma ve karar
+  sınıf başınadır; pencere kararın kapsamını yazar (`sayisal.karar_kapsami`).
+- Kaydet (V-KP-74, kod partisi K0): ITP sayfasında Kaydet, önizleme güncel değilse önce Oluştur'u
+  çalıştırıp önizlemeyi gösterir ve KAYDETMEZ (durum satırı: «Önizleme oluşturuldu; kaydedilmedi…»);
+  ikinci Kaydet kaydeder; önizleme güncelse doğrudan kaydeder. Tablet aynı kuralı izler (dikey düzende
+  Önizleme görünümüne geçer).
+- Kıyas (K5): standart birimde, 0,01'e yuvarlanmış; min büyük sıkı, maks / tolerans küçük sıkı;
+  karışık → ⚠. Önizleme ve tablette işaret mevcut işaretin yanına (`+⚠`, `✔`); eşit ve standartta
+  değer yoksa işaret yok, ipucunda yazar. Excel'de işaret YOK (test). Aynı katmanda iki şartname
+  farklı değer verirse `sayisal.SayisalCakismaSorusu` (olustur'dan yükselir; sıkı aday varsayılan:
+  etkin değerlerle — dipnot a uygulanmış, boş uç standartla dolu — taraf taraf baskın aday, yoksa
+  dar bant, eşitse sıkı eksi):
+  ekran `_sayisal_sor` ile sorar, cevap `siparis_ozel`'e (`sutun: "sayisal"`, `deger.madde`) yazılır;
+  kayıt / tablet yolunda "cevaplanmamış soru" hatası.
+- Kaplama sayısal kriterleri (Plan 5c-4d, ISO 21809; kod partisi G: DIN 30670-1): standart değer
+  `veri/iso21809.py` / `veri/din30670.py` KRITERLER satırından, kalemin kaplama standardına (3LPE / 3LPP →
+  ISO 21809-1, sınıf A / B / C; FBE → ISO 21809-2; DIN 30670-1 kalemi `d1_*` kriterleri) göre; toplam kalınlık ISO Table 2 (`kaplama.toplam_kalinlik`) / DIN Tablo 3 (`kaplama.din_kalinlik`). Değer `BoruSonucu`
+  alanına değil yalnız `sartname_degerleri`'ne yazılır; KP kaplama üreticisi
+  (`kaplama_kriterleri`), ITP kaplama yer tutucuları (`yer_tutucu.kaplama_degeri`),
+  `kaplama_kalinligi` bloğu (dayanak "Ş.n madde") ve Excel genel bilgi ("3LPE(3mm)") oradan yazar.
+  Kıyas kaplama sınıfına göre; `aralik`: alt uç büyük, üst uç küçük sıkı. İz / atıf kriterin
+  kendi satırına (standardın bölümü; KP'de kriter adıyla satır). Kaplaması uymayan kaleme madde
+  uygulanmaz ("aralık dışı" notu); siparişte girilen toplam kalınlık (Table 2'den farklı) maddeyi
+  ezer ("ezildi" notu). Varsayımlar V-5c4d-*.
+- Sayısal madde girişi (Plan 5c-4c). Şartnameler sayfası → "Madde ekle / düzenle" → tür "Sayısal":
+  (1) Kontrol ve kriteri seçin; pencere kriterin türünü ("Tolerans", "En az", "En çok", "Aralık")
+  ve "Standart değer örneği"ni (standardın dayanağı; kaplamada ISO 21809 satırının değeri) gösterir.
+  Standart değeri program uydurmaz; boru kriterinde değer kaleme göre siparişte hesaplanır.
+  (2) Yalnız türe uygun alanlar açıktır: tolerans için "Eksi tolerans" ve "Artı tolerans" (işaretsiz,
+  örn. 0,04), en az için "Alt sınır", en çok için "Üst sınır", aralık için ikisi. Birimi açılır
+  listeden seçin (listede yalnız o kriterin birimleri vardır). Tolerans / aralıkta boş bıraktığınız
+  uç için "Boş uç" seçimi: "Standart kalır" (varsayılan) ya da "Sınırsız".
+  (3) "Standart değerin katı (çarpan) olarak gir" kutusu: değeri standardın katı (oran) olarak
+  girersiniz (KURUM_AŞ gibi "API değerinin %50'si" için 0,5); bu durumda birim ve diğer değer alanları
+  kapanır.
+  (4) Çap / et aralığı isteğe bağlıdır: bir ucu boş bırakırsanız o uç açıktır; dolu uçta "dahil"
+  kutusu ucun aralığa dahil olup olmadığını söyler ("T > 12,5" için ucu dahil değil yapın). Kalite
+  kutusuna virgülle ayrılmış kaliteler yazarsanız madde yalnız o kalitelere uygulanır.
+  (5) Sayıyı arayüz dilinin kuralıyla yazın (Türkçe: virgül ondalık, nokta binlik; "1.500" = 1500,
+  "1,5" = 1,5, "1.5" hata). Yazdığınızın okunan değeri alanların altında görünür. (6) Tabloda özet ("−0.04 mm / std. artı · t ≤ 8.7"), farenin üstünde tam ifade
+  ve standart değer örneği çıkar. (7) Yürürlüğe alırken aynı kriterin iki maddesi aynı çap / et /
+  kalite aralığına düşüyorsa program uyarır; aralıkları ayırın.
+- Sayısal çakışma penceresi (Plan 5c-4c): siparişte iki şartname aynı kriter ve kaleme farklı değer
+  verirse pencere açılır: adaylar (şartname, madde, değer; ✔ sıkı, ⚠ gevşek) ve "Kendi değerim"
+  (eksi/artı ya da alt/üst + birim, yalnız o kalem için). Sıkı olan hazır seçilidir. "Vazgeç"
+  denirse doküman oluşmaz. Cevap siparişe kaydedilir; "Sipariş kararlarını temizle" siler.
+- Tablet aynı soruları sorar (Plan 5d-2): soru soyutlaması ve durumsuz soru döngüsü Qt'siz
+  `app/itp/duzenleme.py`'de. Motor soruları istisna olarak yükseltmeye devam eder; `ISLEYICILER` her
+  soru sınıfını (`CakismaSorusu`, `CeviriSorusu`, `MandrelSorusu`, `NumaraOnekiHatasi`,
+  `SayisalCakismaSorusu`) bir `Soru`ya (tür, kararlı anahtar, seçenekler, serbest alan) çevirir ve
+  cevabı `siparis_ozel`'e yazar. `hazirla(girdi, ortam, cevap, sorulan)` masaüstü `olustur` sırasını
+  izler; soru kalırsa `SoruGerekli` (o ana kadarki `siparis_ozel` ile), eski soruya cevap `SoruDegisti`,
+  aynı anahtar yeniden gelirse program hatası. Çakışma / çeviri cevabının yazma kuralı
+  (`sartname_cevabi_yaz`) masaüstüyle ORTAK (masaüstü `_sartname_uygula` onu çağırır). Yeni soru türü
+  eklenirse `tests/test_itp_duzenleme.py` kayıt defteri testi işleyici yazılana kadar kırmızıdır.
 - Tasarımlar: `specs/2026-11-06-itp-plan5c1-uygulama-motoru-design.md`,
-  `specs/2026-11-08-itp-plan5c2-siparis-ekrani-design.md`. Örnek: `tools/ornek_cikti_sartnameli.py`.
+  `specs/2026-11-08-itp-plan5c2-siparis-ekrani-design.md`,
+  `specs/2026-11-26-itp-plan5c4-sayisal-maddeler-design.md`. Örnek: `tools/ornek_cikti_sartnameli.py`
+  (5c-4b: kurgusal sayısal şartnameyle `KP-ciplak-sayisal-ornek`).
 
 ### 6.5 Müşteri listesi
 
@@ -330,7 +552,7 @@ Müşteri serbest metin değildir; listeden seçilir. Kurallar tek yerde, Qt'siz
   belgeye girmez; e-postada yalnız "@" denetlenir; V-M-1), durum (aktif / pasif).
   "Basınç iki ondalık" kutusu yoktur; kural müşteri adından çıkar (aşağıda).
 - **Yetki:** ITP yazabilen herkes (`kimlik.DUZENLEYICI` ve üstü) ekler ve düzenler; okuyucu listeyi
-  görür, değiştiremez. Tablet müşteri listesini görmez; tablette ITP zaten salt okunurdur.
+  görür, değiştiremez. Tablet müşteri listesini görmez (ITP formu için yalnız seçenekler gider).
 - **Pasif / silme:** Bir ITP kaydında kullanılmış müşteri silinemez, pasife alınır. Pasif müşteri
   yeni kayıt ve kopya için seçilemez; pasif müşterili kayıt açılıp okunur ama taslağı kaydedilemez,
   onaylanamaz, ondan kopya ya da yeni rev açılamaz ("Müşteri '<ad>' pasif; önce müşteri listesinden
@@ -462,6 +684,13 @@ Müşteri serbest metin değildir; listeden seçilir. Kurallar tek yerde, Qt'siz
   (müşterisiz eski kayıt) belgedeki ad. Masaüstü, onay, «Müşteri onayı» karşılaştırması ve tablet
   önizlemesi aynı kuralı kullanır. ITP kaydının müşteri denetimi
   `kayit.musteri_kontrol`'dür.
+- **Şartname müşteri bağı (kod partisi E2b, şema 11):** her şartname tek müşteriye aittir
+  (`musteri_id`). Şartnameler sayfasında «Müşteri» sütunu, müşterisizde «⚠ Müşteri yok» ve «Müşteriyi
+  ata» (bütün aile); yeni kayıtta müşteri zorunludur. Siparişte (masaüstü, tablet, müşteri kartının
+  varsayılan listesi) yalnız siparişin müşterisinin şartnameleri seçilir; başka müşterinin ya da
+  müşterisiz şartnameli eski sipariş açılır, ⚠ ile işaretlenir, seçimden çıkarılmadan kaydedilemez
+  (masaüstü hata, tablet 400, veritabanı reddi). Şartnamesi olan müşteri kartı silinemez; birleştirmede
+  şartnameler hedefe geçer. Başlangıç taslakları (`tools/sartname_baslangic/*.json`) müşterisiz yüklenir.
 - **Test notu:** `tests/_musteri_sahte.py` modal pencereyi sahteler; imzası gerçek `MusterilerDialog`
   ile aynı olmak zorundadır (`test_g4_sahte_imza_gercekle_ayni` sınar).
 
@@ -469,14 +698,17 @@ Müşteri serbest metin değildir; listeden seçilir. Kurallar tek yerde, Qt'siz
 
 - `main_window.py` çerçevesiz pencere, yan menü ve `QStackedWidget` kurar. **Sekme
   indeksleri sabittir**: Ana=0, WPS=1, PQR=2, STD=3, CERT=4, ITP=5, Şartnameler=6; yalnız
-  yöneticiye Kullanıcılar=7, Değişiklik Kaydı=8, Firma Bilgileri=9. Menüde PQR, WPS'ten önce
+  yöneticiye Kullanıcılar=7, Değişiklik Kaydı=8, Firma Bilgileri=9, Cihazlar=10. Menüde PQR, WPS'ten önce
   görünür ama indeksler bu sırayla kalır. Ana sayfa kartları bu indekslerle gezinir.
   Kısayollar menünün görsel sırasıyla Ctrl+1…9 (onuncu öğenin kısayolu yok).
 - Görünüm: `theme.py` iki palet (koyu / açık) ve QSS üretir. Renk ya da stil hücre
   widget'larına `setStyleSheet` ile verilmez; tema QSS'inde `objectName` ile verilir.
   Yüzlerce satırlı tabloda hücre başına stil ayrıştırmak 100 ms'yi geçiyordu.
-- PyQt6'da QSS animasyonu çalışmaz. Animasyon gerekiyorsa `QPropertyAnimation` kullanılır.
+- PySide6'da QSS animasyonu çalışmaz. Animasyon gerekiyorsa `QPropertyAnimation` kullanılır.
   Çerçevesiz pencerede kalıcı `QGraphicsEffect` kullanılmaz (Windows'ta hata yağmuru yapar).
+- Tablet web arayüzü (kod partisi A): panel yerel `<dialog>` (`showModal`), DOM temizliği
+  `replaceChildren()`; `app.js`'de `innerHTML` yoktur (statik testle sabit); sunucu CSP'si `base-uri 'none'`
+  ve `require-trusted-types-for 'script'` içerir; şifre alanı `autocomplete="off"`.
 - Arama kutularında `.lower()` kullanılmaz; `search_utils.matches_query` ya da `tr_fold`
   kullanılır. Türkçe "I/ı/İ/i" ancak böyle doğru eşleşir.
 
@@ -564,9 +796,9 @@ cevap bekleyen sorular: `docs/ACIK-SORULAR.md`.
 
 ## 12. Bilinen eksikler ve eskimiş yerler
 
-- `docs/README.md` kısmen eskimiş: Gemini anahtarının `standards_check.py` içinde olduğunu ve
-  sekme sırasında ITP'nin olmadığını söylüyor. Doğrusu bu belgede ve `CLAUDE.md`'de. Yedekler de
-  artık `.zip` değil, `.db`.
+- `docs/README.md` 2026-11-24'te güncellendi (Gemini anahtarı yeri, ITP / Şartnameler sekmeleri,
+  `.db` yedekler, eskimiş içe aktarma betikleri).
 - Arayüz testleri sınırlıdır; görsel doğrulama büyük ölçüde elle yapılıyor.
-- Sayısal şartname maddeleri ve sıkı/gevşek işareti (5c-4) ve
-  tablette ITP'ye yazma (5d) henüz yazılmadı; tablet ITP'yi yalnız okur (5d-1).
+- Gerçek tablette elle deneme yapılmadı (panel, Escape, sayfa önizlemesi, dikey / yatay düzen).
+- Beklenen PDF'ler: DN ↔ çap eşlemesi için EN 10220 (V-P7-2), AWWA C210 / C205 (V-P7-11); ayrıntı
+  `docs/ACIK-SORULAR.md`.

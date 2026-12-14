@@ -14,8 +14,8 @@ os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "0")   # 1400x900 piksel, öl
 KOK = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(KOK))
 
-from PyQt6.QtGui import QFontDatabase  # noqa: E402
-from PyQt6.QtWidgets import QApplication, QHBoxLayout, QWidget  # noqa: E402
+from PySide6.QtGui import QFontDatabase  # noqa: E402
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QWidget  # noqa: E402
 
 from app import theme  # noqa: E402
 from app.firma import Firma  # noqa: E402
@@ -37,7 +37,7 @@ def _yazi_tipleri():
 def _pencere(sayfa):
     """Gerçek Sidebar sınıfı (app/main_window.py): 0-4 yer tutucu, 5 = ITP sayfası; genişlemiş
     durumda, 5. düğme seçili. MainWindow kurulmaz."""
-    from PyQt6.QtWidgets import QStackedWidget
+    from PySide6.QtWidgets import QStackedWidget
     from app.main_window import Sidebar
     host = QWidget()
     host.resize(GENISLIK, YUKSEKLIK)
@@ -56,7 +56,7 @@ def _pencere(sayfa):
 
 
 def goruntu_al(sablon_adi, yol):
-    """Sayfayı KURUM_C örnek siparişiyle doldurup verilen şablonla Oluştur'a basar, PNG yazar."""
+    """Sayfayı örnek ITP siparişiyle doldurup verilen şablonla Oluştur'a basar, PNG yazar."""
     app = QApplication.instance() or QApplication(sys.argv)
     _yazi_tipleri()
     theme.set_theme("dark")

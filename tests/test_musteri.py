@@ -123,9 +123,9 @@ def test_varsayilan_secim_aile_en_yuksek_yururlukteki_revizyon():
 
 def test_varsayilan_secim_yururlukte_olmayan_aile_bulunamayan():
     kayit = dict([sart(1, "KURUM_AŞ", "Boru", "taslak"), sart(2, "KURUM_B", "Genel", "revize"),
-                  sart(3, "KURUM_C", "Std")])
+                  sart(3, "KURUM X", "Std")])
     m = M.kayit_kur("X", [{"kurum": "KURUM_AŞ", "ad": "Boru"}, {"kurum": "KURUM_B", "ad": "Genel"},
-                          {"kurum": "KURUM_C", "ad": "Std"}, {"kurum": "YOK", "ad": "Hiç"}])
+                          {"kurum": "KURUM X", "ad": "Std"}, {"kurum": "YOK", "ad": "Hiç"}])
     secim, yok = M.varsayilan_secim(m, kayit)
     assert secim == [{"id": 3, "gruplar": []}]
     assert yok == [{"kurum": "KURUM_AŞ", "ad": "Boru"}, {"kurum": "KURUM_B", "ad": "Genel"},

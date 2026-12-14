@@ -7,8 +7,8 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest  # noqa: E402
-from PyQt6.QtCore import Qt  # noqa: E402
-from PyQt6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from app import database, kimlik as K, musteri as M  # noqa: E402
 from app.itp import sartname as S  # noqa: E402
@@ -56,10 +56,10 @@ def pencere(db, soru=True):
     return MusterilerDialog(db, mesaj_kutusu=c.mesaj), c
 
 
-def sartname_ekle(db, kurum, ad, durum=S.YURURLUKTE, rev="0"):
+def sartname_ekle(db, kurum, ad, durum=S.YURURLUKTE, rev="0", musteri_id=None):
     madde = {"id": "m1", "kontrol": "rt_boru_ucu", "grup": "", "kaynak": "9", "tur": "uygulanmaz",
              "gerekce": {"tr": "Şartnamede yok", "en": "Not in the specification"}}
-    v = dict(S.kayit_kur(kurum, ad), rev=rev, rev_sira=0, maddeler=[madde])
+    v = dict(S.kayit_kur(kurum, ad, musteri_id=musteri_id), rev=rev, rev_sira=0, maddeler=[madde])
     kid = db.add_sartname(v)
     if durum == S.YURURLUKTE:
         db.update_sartname(db.indeks("sartname", kid), S.yururluge_al(v),
@@ -163,7 +163,25 @@ def test_ekle_listede_gorunur_ve_kalici(app, db, monkeypatch):
     assert (m["adres"], m["telefon"], m["eposta"], m["yetkili"]) == (
         "Adres satırı 1\nAdres satırı 2", "0312 000", "a@ornek.example", "Ad Soyad")
     assert m["durum"] == "aktif"
-    assert m["varsayilan_sartnameler"] == [AILE_A]
+    # 2026-12-07 (V-5c4c-10): yeni kartın henüz şartnamesi yok; müşterisiz AILE_A sunulmaz
+    assert m["varsayilan_sartnameler"] == []
+
+
+def test_kart_yalniz_kendi_sartname_ailelerini_sunar(app, db, monkeypatch):
+    """2026-12-07 (V-5c4c-10): düzenlenen kartın varsayılan listesinde yalnız o müşterinin
+    şartnameleri; başka müşterinin ve müşterisiz şartname sunulmaz."""
+    a = db.add_musteri(M.kayit_kur("A A.Ş."))
+    b = db.add_musteri(M.kayit_kur("B A.Ş."))
+    sartname_ekle(db, **AILE_A, musteri_id=a)
+    sartname_ekle(db, **AILE_B, musteri_id=b)
+    sartname_ekle(db, "KURUM-Z", "Müşterisiz Şartname")
+    p, _ = pencere(db)
+    p.tablo.selectRow([r[0] for r in satirlar(p)].index("A A.Ş."))
+    kartlar = kart_doldur(monkeypatch, aileler=[AILE_A])
+    p.duzenle()
+    k = kartlar[0]
+    assert [k.liste.item(i).text() for i in range(k.liste.count())] == ["KURUM-X / Boru Şartnamesi"]
+    assert db.musteri_sozlugu()[a]["varsayilan_sartnameler"] == [AILE_A]
 
 
 def test_kart_hata_pencerede_gosterilir_ve_kapanmaz(app, db):
@@ -576,7 +594,7 @@ def test_v_m_2_secici_yonet_donusundeki_mevcut_karti_on_secer(app, db):
 
 @pytest.mark.parametrize("dugme, beklenen", [(0, "mevcut"), (1, "yeni"), (2, "vazgec")])
 def test_v_m_2_gercek_uc_secenekli_kutu_dugmeleri(app, db, monkeypatch, dugme, beklenen):
-    from PyQt6.QtWidgets import QMessageBox
+    from PySide6.QtWidgets import QMessageBox
     p, __ = pencere(db)
     etiket = "ABC"[dugme]
     monkeypatch.setattr(QMessageBox, "exec", lambda self: next(
@@ -586,7 +604,7 @@ def test_v_m_2_gercek_uc_secenekli_kutu_dugmeleri(app, db, monkeypatch, dugme, b
 
 
 def test_v_m_2_gercek_kutu_kapatilirsa_vazgec(app, db, monkeypatch):
-    from PyQt6.QtWidgets import QMessageBox
+    from PySide6.QtWidgets import QMessageBox
     p, __ = pencere(db)
     monkeypatch.setattr(QMessageBox, "exec", lambda self: 0)       # düğmesiz kapanış (Esc benzeri)
     assert p._uc_secim_kutusu("t", "m", [("mevcut", "A"), ("yeni", "B"), ("vazgec", "C")]) == "vazgec"

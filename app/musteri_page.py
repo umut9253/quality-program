@@ -10,8 +10,8 @@ Kayda indeksle yazan her akış kimliği pencere/kart açılmadan alır (`db.ana
 """
 import unicodedata
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import (QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QHeaderView,
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QHeaderView,
                              QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                              QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
 
@@ -279,8 +279,12 @@ class MusterilerDialog(QDialog):
         self.refresh()
         return True
 
-    def _kart(self, kayit, kaydet):
-        kart = MusteriKartDialog(kayit, sartname_aileleri(self.db.sartname_sozlugu()), self, kaydet)
+    def _kart(self, kayit, kaydet, kid=None):
+        """kid: düzenlenen kartın id'si (yeni kartta None). Varsayılan şartname listesinde yalnız bu
+        müşterinin şartname aileleri sunulur (2026-12-07; yeni kartın henüz şartnamesi yok)."""
+        from .itp.sartname import musteri_suz
+        kart = MusteriKartDialog(kayit, sartname_aileleri(musteri_suz(self.db.sartname_sozlugu(), kid)),
+                                 self, kaydet)
         kart.exec()
         self.refresh()
         if self._secilecek_id is not None:        # "Mevcut kartı kullan": o kart seçili görünür
@@ -366,7 +370,7 @@ class MusterilerDialog(QDialog):
         if i is None or not self._yazabilir():
             return
         a = self.db.anahtar("musteri", i)            # kart açılmadan alınır
-        self._kart(self.db.get_musteri()[i], lambda v: self._guncelle(i, a, v))
+        self._kart(self.db.get_musteri()[i], lambda v: self._guncelle(i, a, v), a[0])
 
     def durum_degistir(self):
         i = self._secili_indeks()

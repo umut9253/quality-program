@@ -10,13 +10,13 @@ arka plan kontrol işçisini (standards_check) kullanır.
 import json
 from datetime import date, timedelta
 
-from PyQt6.QtWidgets import (
+from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QFrame, QLabel, QLineEdit,
     QComboBox, QPushButton, QTableWidget, QMessageBox, QFileDialog, QDialog,
     QScrollArea,
 )
-from PyQt6.QtCore import Qt, QTime
-from PyQt6.QtGui import QColor
+from PySide6.QtCore import Qt, QTime
+from PySide6.QtGui import QColor
 
 from . import config as C
 from . import dil
@@ -403,11 +403,16 @@ class PQRPage(QWidget):
 
 # ── STANDART SAYFASI ────────────────────────────────────────────────
 class STDPage(QWidget):
-    def __init__(self, db, on_data_changed=None):
+    def __init__(self, db, on_data_changed=None, guncel_sayfa=None):
+        """guncel_sayfa: o anki STDPage'i döndüren çağrı (MainWindow verir). Tema / dil geçişinde
+        sayfa yeniden kurulur; işçinin sinyalleri, geçiş anında kuyrukta bekleyenler dahil, o an
+        geçerli sayfaya gider (kontrol_durumu / kontrol_devral)."""
         super().__init__()
         self.db = db
         self.on_data_changed = on_data_changed
+        self._guncel_sayfa = guncel_sayfa
         self._worker = None
+        self._kontrol_acik = False   # _run_check başladı, _on_finished henüz işlenmedi
         self._sort_col = -1
         self._sort_asc = True
         self._build()
@@ -567,8 +572,11 @@ class STDPage(QWidget):
         # sonuç kayda id ile eşlenir
         self._kontrol_idleri = {i: self.db.anahtar("std", i)[0] for i, __ in records}
         self._worker = CheckWorker(records)
-        self._worker.progress.connect(self._on_progress)
-        self._worker.finished.connect(self._on_finished)
+        # Sinyaller bu sayfaya değil o anki sayfaya: geçişte yeniden kurulan sayfa devralır
+        hedef = self._guncel_sayfa or (lambda: self)
+        self._worker.progress.connect(lambda *a: hedef()._on_progress(*a))
+        self._worker.finished.connect(lambda *a: hedef()._on_finished(*a))
+        self._kontrol_acik = True
         self._worker.start()
 
     def _on_progress(self, db_idx, last_ver, title, status):
@@ -600,6 +608,7 @@ class STDPage(QWidget):
             self.db.mark_std_checked(i, last_ver, final_status, title)
 
     def _on_finished(self, total, updates, manuel):
+        self._kontrol_acik = False
         self.btn_check.setEnabled(True)
         self.btn_check.setText(_("🔄  Güncelleme Kontrol"))
         self.progress_label.setVisible(False)
@@ -620,6 +629,29 @@ class STDPage(QWidget):
 
     def kontrol_suruyor(self):
         return bool(self._worker and self._worker.isRunning())
+
+    def kontrol_durumu(self):
+        """Tema / dil geçişinden önce: süren (ya da sonucu henüz işlenmemiş) kontrolün durumu;
+        yoksa None. İşçi iş parçacığı bitmiş ama 'bitti' sinyali kuyruktaysa da devredilir."""
+        if not self._kontrol_acik:
+            return None
+        return dict(worker=self._worker, idler=self._kontrol_idleri, checked=self._checked,
+                    total=self._total, skipped=self._skipped, silent=self._silent)
+
+    def kontrol_devral(self, durum):
+        """Geçişten sonra yeni sayfa: işçiyi (referansı burada tutulur, yok edilmez) ve sayaçları
+        alır, 'Kontrol ediliyor' görünümünü sürdürür. Sinyaller zaten o anki sayfaya gider."""
+        if not durum:
+            return
+        self._worker, self._kontrol_idleri = durum["worker"], durum["idler"]
+        self._checked, self._total = durum["checked"], durum["total"]
+        self._skipped, self._silent = durum["skipped"], durum["silent"]
+        self._kontrol_acik = True
+        self.btn_check.setEnabled(False)
+        self.btn_check.setText(_("⏳  Kontrol ediliyor..."))
+        self.progress_label.setText(_("{checked} / {total} standart kontrol edildi...").format(
+            checked=self._checked, total=self._total))
+        self.progress_label.setVisible(True)
 
     def kontrolu_durdur(self):
         """Kapanışta (Antigravity BULGU-04): QThread çalışırken yok edilirse program çöker. İşçi
@@ -1077,8 +1109,8 @@ class HomePage(QWidget):
         kartlar.addWidget(self._kart(
             _("Belge takibi"),
             self._sutun(_("STANDARTLAR"), "std_toplam", [("std_guncel", _("Güncel")),
-                                                      ("std_guncelleme", _("Yeni sürüm var")),
-                                                      ("std_kontrol", _("Elle kontrol bekliyor")),
+                                                      ("std_guncelleme", _("Güncelleme Var")),
+                                                      ("std_kontrol", _("Manuel Kontrol Bekliyor")),
                                                       ("std_son_kontrol", _("Son kontrol"))]),
             self._sutun(_("SERTİFİKALAR"), "cert_toplam", [("cert_gecerli", _("Geçerli")),
                                                         ("cert_yakinda", _("Yakında dolacak")),

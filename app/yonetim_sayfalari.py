@@ -4,14 +4,16 @@
 Yalnız yönetici rolünde kurulur (main_window); işlemler app/kimlik.py üzerinden."""
 from datetime import datetime
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QPixmap
-from PyQt6.QtWidgets import (QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout,
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QPixmap
+from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout,
                              QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton,
                              QTableWidget, QTabWidget, QVBoxLayout, QWidget)
 
 from . import firma, kimlik as K
 from .database import VeritabaniHatasi
+from .itp.dokuman import EKSTRUZYON_YONTEMLERI
+from .itp.kaplama import EKSTRUZYON_ADLARI
 from .widgets import page_header, ro_item
 from .dil import N_, _
 
@@ -27,7 +29,16 @@ OLAY_ADI = {"giris": N_("Giriş"), "giris_basarisiz": N_("Hatalı giriş"), "hes
             "sartname_kilitli_duzelt": N_("Kilitli şartname düzeltildi"),
             "itp_musteri_bagla": N_("Kilitli ITP/KP'ye müşteri bağlandı"),
             "itp_musteri_yeniden_bagla": N_("Kilitli ITP/KP müşteri bağlantısı değiştirildi"),
-            "musteri_birlestir_kilitli": N_("Onaylı kayıt içeren müşteri kartı birleştirildi")}
+            "musteri_birlestir_kilitli": N_("Onaylı kayıt içeren müşteri kartı birleştirildi"),
+            "cihaz_onay_talebi": N_("Cihaz onay talebi"), "cihaz_onaylandi": N_("Cihaz onaylandı"),
+            "cihaz_reddedildi": N_("Cihaz reddedildi"), "cihaz_kaldirildi": N_("Cihaz kaldırıldı"),
+            # kod partisi C (2026-12-04): V-CE-22 D-3/D-4, V-CE-28
+            "cihaz_talep_iptal": N_("Cihaz talebi iptal edildi"),
+            "giris_onay_bekliyor": N_("Giriş: cihaz onayı bekliyor"),
+            "giris_bekletildi": N_("Giriş: cihaz talebi bekletildi"),
+            "giris_iptal": N_("Giriş iptal: şifre / hesap değişti"),
+            "cihaz_karar_reddedildi": N_("Cihaz kararı reddedildi (yetki)"),
+            "itp_aktarim_kayit_hatasi": N_("Excel aktarımı kayda geçmedi (kilit iptali)")}
 
 
 def _tablo(basliklar):
@@ -226,6 +237,11 @@ class FirmaPage(QWidget):
         self.onizleme.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.onizleme.setStyleSheet("border:1px dashed #888;")
         f.addRow(_("Logo (PNG/JPG)"), self.onizleme)
+        # V-P7-6: firma üretim yöntemi; KP / ITP'de yalnız seçili yöntemin soyulma satırı
+        self.ekstruzyon = QComboBox()
+        for y in EKSTRUZYON_YONTEMLERI:
+            self.ekstruzyon.addItem(_(EKSTRUZYON_ADLARI[y]), y)
+        f.addRow(_("Ekstrüzyon yöntemi (DIN 30670-1)"), self.ekstruzyon)
         tb = QHBoxLayout()
         for metin, fn, ad in ((_("Logo seç…"), self.logo_sec, "btn_ghost"),
                               (_("Logoyu kaldır"), self.logo_kaldir, "btn_ghost"),
@@ -233,13 +249,18 @@ class FirmaPage(QWidget):
             b = QPushButton(metin); b.setObjectName(ad); b.clicked.connect(fn); tb.addWidget(b)
         tb.addStretch(); L.addLayout(tb)
         self.durum = QLabel(""); L.addWidget(self.durum)
+        self.uyari = QLabel(); self.uyari.setWordWrap(True); self.uyari.setStyleSheet("color:#b00020;")
+        self.uyari.hide(); L.addWidget(self.uyari)
         L.addStretch()
         self.refresh()
 
     def refresh(self):
-        self._yuklenen = self.db.firma()
+        self._yuklenen, uyari = self.db.firma_gevsek()   # bozuk yöntem kaydı: varsayılan + uyarı
+        self.uyari.setText(uyari or "")   # mesaj zaten çevrili; yöntem varsayılana (sarma) düşer
+        self.uyari.setVisible(bool(uyari))
         self.ad.setText(self._yuklenen.ad)
         self._logo_goster(self._yuklenen.logo)
+        self.ekstruzyon.setCurrentIndex(self.ekstruzyon.findData(self._yuklenen.ekstruzyon))
         self.durum.setText("" if self._yuklenen.ad else
                            _("Firma adı girilmeden ITP / Kalite Planı oluşturulamaz."))
 
@@ -272,7 +293,8 @@ class FirmaPage(QWidget):
 
     def kaydet(self):
         try:
-            self.db.firma_kaydet(self.ad.text(), self.logo, beklenen=self._yuklenen)
+            self.db.firma_kaydet(self.ad.text(), self.logo, beklenen=self._yuklenen,
+                                 ekstruzyon=self.ekstruzyon.currentData())
         except (VeritabaniHatasi, ValueError) as e:   # Cakisma/Yetki VeritabaniHatasi'dır
             self._mesaj(_("Firma Bilgileri"), str(e))
             self.refresh()                             # çakışmada güncel hal yüklenir

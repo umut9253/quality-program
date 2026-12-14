@@ -2,7 +2,7 @@
 # © 2026 Umut Can Hocaoğlu. Tüm hakları saklıdır / All rights reserved.
 """Giriş, ilk kurulum (yönetici oluşturma) ve şifre değiştirme pencereleri.
 Mantık app/kimlik.py'de; burada yalnız form ve mesaj."""
-from PyQt6.QtWidgets import (QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+from PySide6.QtWidgets import (QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
                              QVBoxLayout)
 
 from . import __app_name__, dil, kimlik as K
@@ -137,7 +137,7 @@ class SifreDegistirDialog(_Form):
 def oturum_ac(db):
     """main.py akışı: gerekirse ilk kurulum, sonra giriş. Döner: Kullanici ya da None (vazgeçti).
     Giriş öncesi pencereler bu bilgisayarda son kullanılan dilde (kullanıcının dili MainWindow'da)."""
-    from PyQt6.QtCore import QSettings
+    from PySide6.QtCore import QSettings
     son = QSettings("KaliteYS", "WPS_PQR").value("dil_son", "tr")
     dil.ayarla(son if son in dil.DILLER else "tr")
     if K.kurulum_gerekli(db._c) and KurulumDialog(db._c).exec() != QDialog.DialogCode.Accepted:

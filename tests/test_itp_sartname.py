@@ -93,7 +93,7 @@ def _ek_satir(tr="Makro + sertlik"):
 
 
 def test_gecerli_maddeler_ve_tam_kontrol():
-    sayisal = {"id": "m3", "kontrol": "et_kalinligi", "grup": "", "kaynak": "KURUM_C 4.2",
+    sayisal = {"id": "m3", "kontrol": "et_kalinligi", "grup": "", "kaynak": "Md. 4.2",
                "tur": "sayisal", "kriter": "et", "alt": -12.5, "ust": 15.0, "birim": "%t",
                "cap_aralik": [100, 500], "et_aralik": None}
     uyg = {"id": "m4", "kontrol": "kaplama_katodik", "grup": "", "kaynak": "ÖTŞ 6.2",
@@ -223,8 +223,10 @@ def test_sayisal_madde_sonlu_ve_pozitif_aralik(madde):
 
 
 def test_cok_buyuk_tam_sayi_cokertmez():
-    """Doğrulama YENİ-1: math.isfinite(10**400) OverflowError atar; tam sayı her zaman sonludur."""
-    S.madde_dogrula(_sayisal(ust=10**400), [])
+    """Doğrulama YENİ-1: math.isfinite(10**400) OverflowError atar; tam sayı her zaman sonludur.
+    Y-4 (2026-12-09): çökmez, ama yuvarlanamayacak kadar büyük olduğu için anlaşılır hatayla reddedilir."""
+    with pytest.raises(S.SartnameHatasi, match="çok büyük"):
+        S.madde_dogrula(_sayisal(ust=10**400), [])
 
 def test_ek_satir_alan_adi_ingilizce():
     """Antigravity BULGU-02: ek satır hatasında alan adı ham anahtar kalmaz."""

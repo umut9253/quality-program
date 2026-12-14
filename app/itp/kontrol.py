@@ -9,11 +9,13 @@ satırları ISO 21809 verisinden üretilir; anahtarları kaplama_kontrolu(aşama
 "gelecek": şablonu henüz olmayan kontrol (EN 10217-1 Plan 6; TS EN 10289, TS 5139 Plan 7);
 maddesi bugünden kaydedilir, şablon gelince uygulanır.
 """
+from app.itp.kriter_katalog import kriterleri
 from app.search_utils import tr_fold
 
 
-def _k(tr, en, kriterler=(), gelecek=False):
-    return {"tr": tr, "en": en, "kriterler": tuple(kriterler), "gelecek": gelecek}
+def _k(tr, en, gelecek=False):
+    """kriterler: sayısal madde kriterleri, tek kaynak app/itp/kriter_katalog.py (Plan 5c-4a)."""
+    return {"tr": tr, "en": en, "gelecek": gelecek}
 
 
 KONTROLLER = {
@@ -34,26 +36,25 @@ KONTROLLER = {
     "gorsel_ilk": _k("İlk görsel muayene", "First visual inspection"),
     "numune_alma": _k("Test numunesi alma", "Sampling of test coupon"),
     "kaynak_agzi": _k("Kaynak ağzı", "Bevel geometry"),
-    "hidrostatik": _k("Hidrostatik test", "Hydrostatic test", ("p_test",)),
+    "hidrostatik": _k("Hidrostatik test", "Hydrostatic test"),
     "hidrostatik_gosterge": _k("Hidrostatik test göstergeleri (kalibrasyon, kontrol)",
                                "Hydrostatic test gauges (calibration, check)"),
     "artik_manyetizma": _k("Artık manyetizma", "Residual magnetism"),
-    "dis_cap": _k("Dış çap", "Diameter", ("cap_govde", "cap_uc")),
-    "et_kalinligi": _k("Et kalınlığı", "Wall thickness", ("et",)),
-    "ovalite": _k("Ovalite", "Out-of-roundness", ("ovallik_govde", "ovallik_uc")),
-    "dogrusallik": _k("Doğrusallık", "Straightness", ("dogrusallik_toplam", "dogrusallik_uc")),
+    "dis_cap": _k("Dış çap", "Diameter"),
+    "et_kalinligi": _k("Et kalınlığı", "Wall thickness"),
+    "ovalite": _k("Ovalite", "Out-of-roundness"),
+    "dogrusallik": _k("Doğrusallık", "Straightness"),
     "uc_diklik": _k("Boru ucu diklik", "Out-of-squareness"),
     "yuzey_kusurlari": _k("Yüzey kusurları", "Surface imperfections"),
     "geometrik_sapma": _k("Geometrik sapma ve ezik", "Geometric deviations and dents"),
-    "kutle": _k("Kütle", "Mass", ("kutle",)),
-    "kaynak_geometrisi": _k("Kaynak geometrisi ve makro yapı", "Weld geometry, macro examination",
-                            ("radyal_ofset", "bead_ic", "bead_dis", "bead_uc_ic", "bead_uc_dis")),
-    "lot": _k("Lot", "Lot", ("lot",)),
+    "kutle": _k("Kütle", "Mass"),
+    "kaynak_geometrisi": _k("Kaynak geometrisi ve makro yapı", "Weld geometry, macro examination"),
+    "lot": _k("Lot", "Lot"),
     "kimyasal": _k("Kimyasal kompozisyon", "Chemical composition"),
-    "cekme": _k("Çekme testi", "Tensile test", ("rt_rm_maks",)),
-    "kilavuzlu_bukme": _k("Kılavuzlu bükme testi", "Guided-bend test", ("mandrel",)),
+    "cekme": _k("Çekme testi", "Tensile test"),
+    "kilavuzlu_bukme": _k("Kılavuzlu bükme testi", "Guided-bend test"),
     "sertlik": _k("Sertlik", "Hardness"),
-    "charpy": _k("Çentik darbe testi (CVN)", "Charpy impact test (CVN)", ("charpy",)),
+    "charpy": _k("Çentik darbe testi (CVN)", "Charpy impact test (CVN)"),
     "dwt": _k("DWT testi", "Drop-weight tear test"),
     "tekrar_cekme": _k("Çekme tekrar deneyi", "Tensile retest"),
     "tekrar_charpy": _k("Çentik darbe tekrar deneyi", "Charpy retest"),
@@ -111,6 +112,8 @@ KONTROLLER = {
     "dis_kaplama_beton": _k("Dış kaplama, beton", "External coating, concrete", gelecek=True),
     "muflu_boru": _k("Muflu boru", "Socket-end pipe", gelecek=True),
 }
+for _anahtar, _kayit in KONTROLLER.items():
+    _kayit["kriterler"] = kriterleri(_anahtar)      # yeni maddede seçilebilenler (eski ad hariç)
 
 SATIRLAR = {
     "itp_en": {
@@ -158,6 +161,7 @@ SATIRLAR = {
         "Dust contamination": "kaplama_toz",
         "Preheating, line speed, extrusion temperatures": "kaplama_uygulama",
         "FBE layer thickness": "kaplama_kalinlik_epoksi",
+        "Liquid epoxy layer thickness": "kaplama_kalinlik_epoksi",
         "Adhesive layer thickness": "kaplama_kalinlik_yapistirici",
         "Total coating thickness": "kaplama_kalinlik_toplam",
         "Continuity": "kaplama_sureklilik",
@@ -167,6 +171,7 @@ SATIRLAR = {
         "Indentation": "kaplama_indentasyon",
         "Elongation at break": "kaplama_uzama",
         "Cathodic disbondment": "kaplama_katodik",
+        "Cathodic disbondment, 28 days": "kaplama_katodik",
         "Hot water immersion": "kaplama_sicak_su",
         "Product stability (ΔMFR)": "kaplama_kararlilik",
         "Cut-back": "kaplama_cutback",
@@ -265,6 +270,14 @@ _KAPLAMA_KURALLARI = (
 )
 
 
+def kontrol_adi(anahtar):
+    """Kontrolün arayüz dilindeki adı (Y-5: _(KONTROLLER[k]["tr"]) çevrilmez, katalogda yok);
+    tanımsız anahtar kendisi."""
+    from app.dil import etkin
+    k = KONTROLLER.get(anahtar)
+    return anahtar if k is None else k["en"] if etkin() == "en" else k["tr"]
+
+
 def satir_kontrolu(sablon, karakteristik):
     try:
         return SATIRLAR[sablon][karakteristik]
@@ -284,11 +297,11 @@ def kaplama_kontrolu(asama, kriter):
 
 def sablonlari(anahtar):
     """Kontrolün satırı bulunan şablonlar (madde ekleme penceresinde gösterilir)."""
-    from app.itp.veri.iso21809 import KRITERLER        # geç: veri yalnız gerektiğinde
+    from app.itp.kaplama import tum_kriterler           # geç: veri yalnız gerektiğinde (ISO + DIN)
     from app.itp.yer_tutucu import KAPLAMA_ASAMALARI
     s = [ad for ad, harita in SATIRLAR.items() if anahtar in harita.values()]
     if "kp_kaplama" not in s and any(
             r[2] in KAPLAMA_ASAMALARI and r[6] != "tablo"
-            and kaplama_kontrolu(r[2], r[3]) == anahtar for r in KRITERLER):
+            and kaplama_kontrolu(r[2], r[3]) == anahtar for r in tum_kriterler()):
         s.append("kp_kaplama")
     return tuple(s)

@@ -870,3 +870,93 @@ def test_hashlenemeyen_musteri_id_typeerror_degil_kayit_hatasi(bozuk_kid):
         R.yeni_rev([v], v, firma=FIRMA, musteriler=kartlar())
     with pytest.raises(R.KayitHatasi, match="müşteri bağlantısı okunamıyor"):
         R.kopyala([v], v, "QP-9", musteriler=kartlar())
+
+
+# ── 3rd Party / müşteri denetim kodu (spec 2026-12-01 §6) ──
+def _dk(sutun="denetim_ucuncu", tr="W, R", en="W, R", **ek):
+    o = {"kontrol": "et_kalinligi", "sutun": sutun, "metin": {"tr": tr, "en": en},
+         "kaynak": "siparis", "madde": None, "satir": "Et kalınlığı", "sira": 0}
+    o.update(ek)
+    return o
+
+
+@pytest.mark.parametrize("o", [_dk(), _dk("denetim_musteri", "H", "H"), _dk(tr="H, I x 5%", en="H, I x 5%")])
+def test_3p_gecerli_denetim_karari(o):
+    R.tutarlilik_kontrol(dict(taslak(), siparis_ozel=[o]))
+
+
+@pytest.mark.parametrize("o", [
+    _dk(tr="W, R", en=""),                      # iki dilde farklı
+    _dk(tr="R, W", en="R, W"),                  # normal biçim değil
+    _dk(tr="M", en="M"),                        # lejant dışı
+    _dk(tr="", en=""),                          # boş
+    {k: v for k, v in _dk().items() if k not in ("satir", "sira")},   # hedefsiz
+    _dk(madde=[1, "m1"]),                       # çeviri cevabı olamaz
+    _dk(kaynak="sartname"),
+    _dk(kontrol="yok"),                         # bilinmeyen kontrol
+    _dk(tasinan=["et_kalinligi"]),              # taşınan karar olamaz
+])
+def test_3p_gecersiz_denetim_karari(o):
+    with pytest.raises(R.KayitHatasi):
+        R.tutarlilik_kontrol(dict(taslak(), siparis_ozel=[o]))
+
+
+def test_3p_dokumana_yansir_ve_aktarimdan_sonra_degisti():
+    v = taslak()
+    v = R.aktarim_kaydi(v, R.dokuman_uret(v, firma=FIRMA))
+    v = dict(v, siparis_ozel=[_dk(tr="W", en="W")])
+    d = R.dokuman_uret(v, firma=FIRMA)
+    assert [s.denetim.ucuncu_taraf for b in d.bolumler for s in b.satirlar
+            if s.kontrol == "et_kalinligi"][0] == "W"
+    assert R.aktarimdan_sonra_degisti(v, FIRMA)
+
+
+# ── kod partisi H: yazım "W/R"; eski ", " kaydı bozulmaz; sipariş geneli ayar ──
+def _ucuncu_kodlar(d):
+    return [s.denetim.ucuncu_taraf for b in d.bolumler for s in b.satirlar]
+
+
+def test_3p_eski_virgullu_kayit_aynen_yuklenir_ve_basilir():
+    v = dict(taslak(), siparis_ozel=[_dk(tr="W, R", en="W, R")])
+    R.tutarlilik_kontrol(v)
+    d = R.dokuman_uret(v, firma=FIRMA)
+    assert [s.denetim.ucuncu_taraf for b in d.bolumler for s in b.satirlar
+            if s.kontrol == "et_kalinligi"][0] == "W, R"
+
+
+def test_3p_yeni_yazim_ve_ters_sira_denetimi():
+    R.tutarlilik_kontrol(dict(taslak(), siparis_ozel=[_dk(tr="W/R", en="W/R")]))
+    with pytest.raises(R.KayitHatasi):
+        R.tutarlilik_kontrol(dict(taslak(), siparis_ozel=[_dk(tr="R/W", en="R/W")]))
+
+
+def test_3p_kayit_ayar_girdisi_dokumana_yansir_ayarsiz_kayit_degismez():
+    from app.itp import denetim_kodu as DK
+    v = taslak()
+    onceki = R.dokuman_uret(v, firma=FIRMA)
+    assert set(_ucuncu_kodlar(onceki)) == {""}
+    va = dict(v, siparis_ozel=DK.ayar_yaz([], "w/r", "", True))   # taslak KP: sütunlar eklenmedikçe yazılmaz
+    R.tutarlilik_kontrol(va)
+    d = R.dokuman_uret(va, firma=FIRMA)
+    assert set(_ucuncu_kodlar(d)) == {"W/R"} and d.kp_denetim_sutunlari
+    assert R.dokuman_uret(dict(v, siparis_ozel=[]), firma=FIRMA) == onceki
+
+
+# ── O-1 (2026-12-09 denetim): hedefli düzeltme yalnız düzeltme sütunlarında (V-5c3-7) ──
+def _hedefli_o1(sutun):
+    return {"kontrol": "et_kalinligi", "sutun": sutun, "metin": {"tr": "X", "en": "X"},
+            "kaynak": "siparis", "madde": None, "satir": "Et kalınlığı", "sira": 0}
+
+
+def test_o1_hedefli_karakteristik_duzeltmesi_reddedilir():
+    with pytest.raises(R.KayitHatasi):
+        R._siparis_ozel_kontrol([_hedefli_o1("karakteristik")])
+
+
+def test_o1_hedefli_duzeltme_sutunlari_ve_hedefsiz_karakteristik_kabul():
+    from app.itp.siparis_secim import DUZELTME_SUTUNLARI
+    for sutun in DUZELTME_SUTUNLARI:
+        if sutun not in ("denetim_ucuncu", "denetim_musteri"):      # kod sütunları ayrı kural
+            R._siparis_ozel_kontrol([_hedefli_o1(sutun)])
+    hedefsiz = {a: v for a, v in _hedefli_o1("karakteristik").items() if a not in ("satir", "sira")}
+    R._siparis_ozel_kontrol([hedefsiz])              # 5c-1 hücre kararı değişmedi

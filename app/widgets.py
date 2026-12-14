@@ -11,13 +11,13 @@ attach_pulse, animate_count, _add_glow (gölge/opaklık efektleri sürekli yenid
 
 import re
 
-from PyQt6.QtWidgets import (
+from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame, QPushButton,
     QTableWidget, QTableWidgetItem, QHeaderView,
     QProgressBar, QGraphicsOpacityEffect, QApplication, QMenu
 )
-from PyQt6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QTimer, QPoint
-from PyQt6.QtGui import QColor
+from PySide6.QtCore import Qt, QPropertyAnimation, QEasingCurve, QTimer, QPoint
+from PySide6.QtGui import QColor
 
 from . import theme
 from .dil import N_, _

@@ -3,7 +3,7 @@
 """Benzer müşteri sorusu (V-M-2, 2026-11-20): Müşteriler penceresi ve ITP sekmesi (örnek siparişte
 firma adıyla kart açma, V-M-6) aynı soruyu kullanır. Ayrı modül: Müşteriler penceresi modülü testlerde
 sahtelenir (tests/_musteri_sahte.py), soru bundan etkilenmesin."""
-from PyQt6.QtWidgets import QMessageBox
+from PySide6.QtWidgets import QMessageBox
 
 from .dil import _
 

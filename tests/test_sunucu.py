@@ -6,6 +6,7 @@ import http.client
 import json
 import os
 import shutil
+import sqlite3
 import ssl
 import threading
 import time
@@ -13,11 +14,13 @@ import urllib.request
 
 import pytest
 
+from app import cihaz as CZ
 from app import database
 from app import kimlik as K
 from app import sunucu
 
 SIFRE = "Guclu-Sifre-1"
+CIHAZ = "test-cihaz-anahtari-0001"      # ortam fiksturunde uc kullanici icin onayli (2026-11-26)
 VERI = {
     "wps": [{"no": "WPS-001", "durum": "Aktif", "pqr": "PQR-001", "proses": "SAW",
              "detay": {"kaynakci": "Ömer"}}],
@@ -41,10 +44,27 @@ def ortam(tmp_path, monkeypatch):
     db = database.Database()
     for ad, rol in (("admin", K.YONETICI), ("ali", K.DUZENLEYICI), ("ayse", K.OKUYUCU)):
         K.kullanici_ekle(db._c, ad, SIFRE, rol, yapan=None)
+        cihaz_onayla(db, ad)
     srv = sunucu.kur(database.db_yolu(), "127.0.0.1", 0)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield f"127.0.0.1:{srv.server_address[1]}", db
     srv.shutdown(); srv.server_close()
+
+
+def cihaz_onayla(db, ad, anahtar=CIHAZ):
+    """Testlerde onayli cihaz kurar: (kullanici, anahtar) eslemesi talep + Yonetici onayiyla."""
+    k = K.giris(db._c, ad, SIFRE, olay_yaz=False)    # V-CE-28: cihaz kararı şifre özeti ister
+    durum, s = CZ.giris_sonrasi(db._c, k, anahtar, "test", "127.0.0.1")
+    if durum == CZ.BEKLIYOR:
+        cid = db._c.execute("SELECT id FROM cihazlar WHERE bekleme_ozet = ?",
+                            (CZ._ozet(s["bekleme"]),)).fetchone()[0]
+        CZ.karar_ver(db._c, cid, s["kod"], True, "admin")
+    # kurulum talebi 60 sn araligina (V-CE-18 a) sayilmasin: testler ayni kullaniciyla hemen yeni
+    # cihaz denemesi yapar; aralik kuralinin kendisi test_cihaz.py'de sinanir
+    db._c.execute("UPDATE cihazlar SET olusturma = olusturma - ? WHERE kullanici_id = ?",
+                  (CZ.TALEP_ARALIGI_SN + 1, k.id))
+    db._c.execute("DELETE FROM oturumlar")      # kurulumda acilan oturum testleri etkilemesin
+    db._c.commit()
 
 
 def iste(adres, yontem, yol, govde=None, jeton=None, basliklar=None):
@@ -68,7 +88,7 @@ def iste(adres, yontem, yol, govde=None, jeton=None, basliklar=None):
 
 
 def giris(adres, ad="ali"):
-    s, _, g = iste(adres, "POST", "/api/giris", {"ad": ad, "sifre": SIFRE})
+    s, _, g = iste(adres, "POST", "/api/giris", {"ad": ad, "sifre": SIFRE, "cihaz": CIHAZ})
     assert s == 200, g
     return g["jeton"]
 
@@ -76,7 +96,7 @@ def giris(adres, ad="ali"):
 # ── giriş / oturum ──────────────────────────────────────────────────
 def test_giris_dogru_jeton_ve_kullanici(ortam):
     adres, _ = ortam
-    s, _, g = iste(adres, "POST", "/api/giris", {"ad": "ali", "sifre": SIFRE})
+    s, _, g = iste(adres, "POST", "/api/giris", {"ad": "ali", "sifre": SIFRE, "cihaz": CIHAZ})
     assert s == 200 and len(g["jeton"]) >= 40
     assert g["kullanici"] == {"ad": "ali", "ad_soyad": "", "rol": K.DUZENLEYICI,
                               "rol_adi": "Düzenleyici", "duzenleyebilir": True}
@@ -84,18 +104,18 @@ def test_giris_dogru_jeton_ve_kullanici(ortam):
 
 def test_yanlis_sifre_401_ayni_mesaj(ortam):
     adres, _ = ortam
-    s1, _, a = iste(adres, "POST", "/api/giris", {"ad": "ali", "sifre": "yanlis"})
-    s2, _, b = iste(adres, "POST", "/api/giris", {"ad": "yok", "sifre": "yanlis"})
+    s1, _, a = iste(adres, "POST", "/api/giris", {"ad": "ali", "sifre": "yanlis", "cihaz": CIHAZ})
+    s2, _, b = iste(adres, "POST", "/api/giris", {"ad": "yok", "sifre": "yanlis", "cihaz": CIHAZ})
     assert (s1, s2) == (401, 401) and a["hata"] == b["hata"]
 
 
 def test_dorduncu_hatada_429_kilit(ortam):
     adres, _ = ortam
     for _ in range(3):
-        assert iste(adres, "POST", "/api/giris", {"ad": "ali", "sifre": "x"})[0] == 401
-    s, _, g = iste(adres, "POST", "/api/giris", {"ad": "ali", "sifre": "x"})
+        assert iste(adres, "POST", "/api/giris", {"ad": "ali", "sifre": "x", "cihaz": CIHAZ})[0] == 401
+    s, _, g = iste(adres, "POST", "/api/giris", {"ad": "ali", "sifre": "x", "cihaz": CIHAZ})
     assert s == 429 and 0 < g["kalan_sn"] <= 60
-    s, _, g = iste(adres, "POST", "/api/giris", {"ad": "ali", "sifre": SIFRE})
+    s, _, g = iste(adres, "POST", "/api/giris", {"ad": "ali", "sifre": SIFRE, "cihaz": CIHAZ})
     assert s == 429                                   # kilit sürerken doğru şifre de olmaz
 
 
@@ -105,7 +125,7 @@ def test_paralel_hatali_girisler_kilitlenir(ortam):
     kodlar = []
 
     def dene():
-        kodlar.append(iste(adres, "POST", "/api/giris", {"ad": "ali", "sifre": "x"})[0])
+        kodlar.append(iste(adres, "POST", "/api/giris", {"ad": "ali", "sifre": "x", "cihaz": CIHAZ})[0])
 
     ts = [threading.Thread(target=dene) for _ in range(12)]
     for t in ts:
@@ -286,6 +306,8 @@ def test_guvenlik_basliklari_ve_surum_gizli(ortam):
     _, h, _ = iste(adres, "GET", "/")
     assert h["X-Content-Type-Options"] == "nosniff" and h["X-Frame-Options"] == "DENY"
     assert "frame-ancestors 'none'" in h["Content-Security-Policy"]
+    assert "base-uri 'none'" in h["Content-Security-Policy"]
+    assert "require-trusted-types-for 'script'" in h["Content-Security-Policy"]
     assert "Python" not in h["Server"] and "Access-Control-Allow-Origin" not in h
 
 
@@ -321,7 +343,7 @@ def test_veritabani_yoksa_anlamli_500(tmp_path):
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
         s, _, g = iste(f"127.0.0.1:{srv.server_address[1]}", "POST", "/api/giris",
-                       {"ad": "a", "sifre": "b"})
+                       {"ad": "a", "sifre": "b", "cihaz": CIHAZ})
         assert s == 500 and "masaüstü programı" in g["hata"]
         assert "yok.db" not in g["hata"]       # denetim DÜŞÜK-1: dosya yolu dışarı sızmaz
     finally:
@@ -358,7 +380,7 @@ def test_https_sertifika_ve_parmak_izi(ortam, tmp_path, capsys):
         c = http.client.HTTPSConnection("127.0.0.1", port, context=ctx, timeout=5)
         c.connect()
         assert c.sock.version() in ("TLSv1.2", "TLSv1.3")
-        c.request("POST", "/api/giris", body=json.dumps({"ad": "ali", "sifre": SIFRE}),
+        c.request("POST", "/api/giris", body=json.dumps({"ad": "ali", "sifre": SIFRE, "cihaz": CIHAZ}),
                   headers={"Content-Type": "application/json"})
         r = c.getresponse()
         assert r.status == 200
@@ -486,8 +508,10 @@ def test_itp_excel_okuyucu_403_aktarilmamis_409(itp_ortam):
     assert iste(adres, "GET", "/api/itp/99999/excel", jeton=giris(adres))[0] == 404
 
 
-@pytest.mark.parametrize("yontem, yol", [("POST", "/api/itp"), ("PUT", "/api/itp/{id}"),
-                                         ("DELETE", "/api/itp/{id}?surum=1"),
+# 5d-2: POST /api/itp ve PUT /api/itp/{id} artık yazar (tests/test_sunucu_itp_duzenleme.py);
+# 5d-3: DELETE /api/itp/{id} (JSON gövde) tests/test_sunucu_itp_islem.py; diğer yöntemler 405
+@pytest.mark.parametrize("yontem, yol", [("PATCH", "/api/itp/{id}"), ("PUT", "/api/itp"),
+                                         ("DELETE", "/api/itp/{id}/excel"),
                                          ("POST", "/api/itp/{id}/excel")])
 def test_itp_yazma_yontemleri_405_ve_kayit_degismez(itp_ortam, yontem, yol):
     adres, db, idler = itp_ortam
@@ -521,6 +545,18 @@ def test_itp_rakam_olmayan_ve_dev_id_404(itp_ortam):
     for yol in ("/api/itp/%C2%B2", "/api/itp/" + "9" * 5000, "/api/itp/%C2%B2/excel"):
         s, _, g = iste(adres, "GET", yol, jeton=j)
         assert s == 404, (yol[:30], s, g)
+
+
+def test_d2_bolum_rakam_olmayan_ve_dev_id_404(itp_ortam):
+    """D-2 (2026-12-09 denetim): /api/wps|pqr|std|cert/{id} yolu da _itp / _cihazlar gibi 404."""
+    adres = itp_ortam[0]
+    j = giris(adres, "admin")
+    for b in ("wps", "pqr", "std", "cert"):
+        for yol, yontem in ((f"/api/{b}/" + "9" * 5000, "PUT"), (f"/api/{b}/%C2%B2", "PUT"),
+                            (f"/api/{b}/" + "9" * 5000 + "?surum=0", "DELETE")):
+            s, _, g = iste(adres, yontem, yol, {"veri": {}, "surum": 0} if yontem == "PUT" else None,
+                           jeton=j)
+            assert s == 404, (yol[:30], s, g)
 
 
 def test_itp_bozuk_kayit_listeyi_dusurmez(itp_ortam):
@@ -618,3 +654,633 @@ def test_ek1_yasak_kontrol_karakteri_excel_409(ortam):
     kid = db.add_itp(R.aktarim_kaydi(v, R.dokuman_uret(v, firma=FIRMA_ADI)))
     s, _, g = iste(adres, "GET", f"/api/itp/{kid}/excel", jeton=giris(adres))
     assert s == 409 and "görünmez karakter" in g["hata"]
+
+
+
+# ── Tablet dili (spec 2026-11-25): istek dili kullanıcının dilinden gelir ─────
+def _dil_ayarla(db, ad, d):
+    kid = db._c.execute("SELECT id FROM kullanicilar WHERE ad = ?", (ad,)).fetchone()[0]
+    K.dil_ayarla(db._c, kid, d)
+
+
+@pytest.fixture
+def dilli(ortam):
+    """ortam + ali, ayse İngilizce; admin Türkçe. (adres, db)"""
+    adres, db = ortam
+    _dil_ayarla(db, "ali", "en")
+    _dil_ayarla(db, "ayse", "en")
+    return adres, db
+
+
+def test_ben_dil_alani(dilli):
+    adres, _ = dilli
+    assert iste(adres, "GET", "/api/ben", jeton=giris(adres, "ali"))[2]["dil"] == "en"
+    assert iste(adres, "GET", "/api/ben", jeton=giris(adres, "admin"))[2]["dil"] == "tr"
+
+
+def test_etiketler_ingilizce_degerler_turkce(dilli):
+    adres, _ = dilli
+    from app import config as C
+    e = iste(adres, "GET", "/api/etiketler", jeton=giris(adres, "ali"))[2]
+    assert e["sutunlar"]["wps"][-1] == ["Status", "durum"]
+    assert e["sutunlar"]["std"][1] == ["Title", "title"]
+    assert e["detay"]["title"] == "Title" and e["detay"]["folder_no"] == "Folder No"
+    # [değer, etiket]: değer Türkçe (kayda gider), etiket İngilizce
+    assert e["secenekler"]["wps.durum"][0] == [C.DURUMLAR[0], "Active"]
+    assert ["Revizyon Bekliyor", "Awaiting Revision"] in e["secenekler"]["wps.durum"]
+    assert ["guncelleme", "Update Available"] in e["secenekler"]["std.status"]
+    assert [d for d, _ in e["secenekler"]["wps.durum"]] == C.DURUMLAR
+    assert e["secenekler"]["wps.proses"] == [[p, p] for p in C.PROSESLER]   # katalogda yok: aynen
+
+
+def test_etiketler_turkce_kullanici_turkce(dilli):
+    adres, _ = dilli
+    e = iste(adres, "GET", "/api/etiketler", jeton=giris(adres, "admin"))[2]
+    assert e["sutunlar"]["wps"][-1] == ["Durum", "durum"]
+    assert e["secenekler"]["std.status"][1] == ["guncelleme", "Güncelleme Var"]
+
+
+def test_yetki_hatasi_403_ingilizce_turkce(dilli):
+    adres, db = dilli
+    s, _, g = iste(adres, "POST", "/api/wps", {"veri": {"no": "X"}}, jeton=giris(adres, "ayse"))
+    assert s == 403 and "does not allow changing records" in g["hata"] and "Reader" in g["hata"]
+    _dil_ayarla(db, "ayse", "tr")
+    s, _, g = iste(adres, "POST", "/api/wps", {"veri": {"no": "X"}}, jeton=giris(adres, "ayse"))
+    assert s == 403 and "kayıt değiştirmeye yetmiyor" in g["hata"] and "Okuyucu" in g["hata"]
+
+
+def test_cakisma_409_ingilizce(dilli):
+    adres, _ = dilli
+    j = giris(adres, "ali")
+    kayit = iste(adres, "GET", "/api/wps", jeton=j)[2]["kayitlar"][0]
+    ok = iste(adres, "PUT", f"/api/wps/{kayit['_id']}", {"veri": {"no": "WPS-001"}, "surum": 0}, jeton=j)
+    assert ok[0] == 200
+    s, _, g = iste(adres, "PUT", f"/api/wps/{kayit['_id']}", {"veri": {"no": "WPS-001"}, "surum": 0}, jeton=j)
+    assert s == 409 and not any(ch in g["hata"] for ch in "çğışÇĞİŞ"), g["hata"]
+
+
+def test_dogrulama_hatasi_400_ingilizce(dilli):
+    adres, _ = dilli
+    s, _, g = iste(adres, "POST", "/api/wps", {"veri": {"no": " "}}, jeton=giris(adres, "ali"))
+    assert s == 400 and g["hata"] == "The record number (No) cannot be empty."
+
+
+def test_ingilizce_kullanici_yazinca_secmeli_deger_turkce_kalir(dilli):
+    """Spec §1: İngilizce kullanıcı formdaki seçeneği (etiket 'Active') seçer; arayüz değeri
+    (Türkçe) gönderir ve kayda Türkçe değer yazılır, okuyunca da Türkçe döner."""
+    adres, db = dilli
+    j = giris(adres, "ali")
+    e = iste(adres, "GET", "/api/etiketler", jeton=j)[2]
+    deger = next(d for d, etiket in e["secenekler"]["wps.durum"] if etiket == "Active")
+    s, _, _g = iste(adres, "POST", "/api/wps", {"veri": {"no": "WPS-EN-1", "durum": deger}}, jeton=j)
+    assert s == 201
+    db.yeniden_yukle()
+    assert [w["durum"] for w in db.get_wps() if w["no"] == "WPS-EN-1"] == ["Aktif"]
+    kayit = [k for k in iste(adres, "GET", "/api/wps", jeton=j)[2]["kayitlar"] if k["no"] == "WPS-EN-1"]
+    assert kayit[0]["durum"] == "Aktif"
+
+
+def test_iki_kullanici_karisik_istekte_dil_sizmaz(dilli):
+    adres, _ = dilli
+    ja, jt = giris(adres, "ali"), giris(adres, "admin")
+    for _ in range(3):
+        assert iste(adres, "GET", "/api/etiketler", jeton=ja)[2]["sutunlar"]["wps"][-1][0] == "Status"
+        assert iste(adres, "GET", "/api/etiketler", jeton=jt)[2]["sutunlar"]["wps"][-1][0] == "Durum"
+
+
+def test_paralel_istekler_dil_karismaz(dilli):
+    adres, _ = dilli
+    ja, jt = giris(adres, "ali"), giris(adres, "admin")
+    sonuc = []
+
+    def dene(jeton):
+        for _ in range(8):
+            sonuc.append((jeton, iste(adres, "GET", "/api/etiketler",
+                                      jeton=jeton)[2]["sutunlar"]["wps"][-1][0]))
+    ts = [threading.Thread(target=dene, args=(j,)) for j in (ja, jt, ja, jt)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert len(sonuc) == 32
+    assert {(j == ja, d) for j, d in sonuc} == {(True, "Status"), (False, "Durum")}
+
+
+def test_ozet_dikkat_ingilizce(dilli):
+    adres, _ = dilli
+    o = iste(adres, "GET", "/api/ozet", jeton=giris(adres, "ayse"))[2]
+    assert o["dikkat"][0]["metin"].startswith("1 certificate(s) expired")
+    t = iste(adres, "GET", "/api/ozet", jeton=giris(adres, "admin"))[2]
+    assert t["dikkat"][0]["metin"].startswith("1 sertifikanın süresi dolmuş")
+
+
+def test_jetonsuz_x_dil_giris_hatasi(dilli):
+    adres, _ = dilli
+    gov = {"ad": "ali", "sifre": "yanlis", "cihaz": CIHAZ}
+    s, _, tr = iste(adres, "POST", "/api/giris", gov)
+    s2, _, en = iste(adres, "POST", "/api/giris", gov, basliklar={"X-Dil": "en"})
+    s3, _, kotu = iste(adres, "POST", "/api/giris", gov, basliklar={"X-Dil": "de"})
+    assert (s, s2, s3) == (401, 401, 401)
+    assert not any(ch in en["hata"] for ch in "çğışÇĞİŞ") and en["hata"] != tr["hata"]
+    assert kotu["hata"] == tr["hata"]                       # geçersiz X-Dil: Türkçe
+    # jetonsuz/geçersiz jetonlu istek de X-Dil'e uyar
+    _, _, g = iste(adres, "GET", "/api/ben", basliklar={"X-Dil": "en"})
+    assert g["hata"] == "No session or the session has expired; please log in again."
+    _, _, g = iste(adres, "GET", "/api/ben", jeton="uydurma", basliklar={"X-Dil": "en"})
+    assert g["hata"].startswith("No session")
+
+
+def test_jetonlu_istekte_kullanici_dili_x_dilden_oncelikli(dilli):
+    adres, _ = dilli
+    e = iste(adres, "GET", "/api/etiketler", jeton=giris(adres, "admin"),
+             basliklar={"X-Dil": "en"})[2]
+    assert e["sutunlar"]["wps"][-1][0] == "Durum"           # admin Türkçe
+
+
+def test_katalog_uc(dilli):
+    adres, _ = dilli
+    from app.dil_en import EN
+    s, h, g = iste(adres, "GET", "/api/katalog", jeton=giris(adres, "ali"))
+    assert s == 200 and g["dil"] == "en" and g["katalog"] == EN
+    assert h.get("Cache-Control") == "no-store"
+    s, _, g = iste(adres, "GET", "/api/katalog", jeton=giris(adres, "admin"))
+    assert s == 200 and g == {"dil": "tr", "katalog": {}}
+    # jetonsuz: yalnız açık ?dil=
+    s, _, g = iste(adres, "GET", "/api/katalog?dil=en")
+    assert s == 200 and g["dil"] == "en" and g["katalog"] == EN
+    s, _, g = iste(adres, "GET", "/api/katalog?dil=tr")
+    assert s == 200 and g == {"dil": "tr", "katalog": {}}
+    assert iste(adres, "GET", "/api/katalog")[0] == 401
+    assert iste(adres, "GET", "/api/katalog?dil=de")[0] == 401
+    # jetonlu kullanıcı ?dil= ile başkasının dilini alamaz (kendi dili esas)
+    _, _, g = iste(adres, "GET", "/api/katalog?dil=en", jeton=giris(adres, "admin"))
+    assert g["dil"] == "tr"
+
+
+def test_itp_arayuz_metinleri_ingilizce(itp_ortam):
+    adres, db, idler = itp_ortam
+    _dil_ayarla(db, "ali", "en")
+    j = giris(adres, "ali")
+    _, _, g = iste(adres, "GET", "/api/itp", jeton=j)
+    assert [k["durum_metni"] for k in g["kayitlar"]][0] == "Draft"
+    assert g["kayitlar"][2]["durum_metni"].startswith("🔒 Approved (")
+    s, _, d = iste(adres, "GET", f"/api/itp/{idler[0]}", jeton=j)
+    assert s == 200 and d["durum_metni"] == "Draft"
+    s, _, d = iste(adres, "GET", f"/api/itp/{idler[0]}", jeton=giris(adres, "admin"))
+    assert d["durum_metni"] == "Taslak"
+    # excel: aktarılmamış taslak 409, İngilizce mesaj
+    s, _, g = iste(adres, "GET", f"/api/itp/{idler[0]}/excel", jeton=j)
+    assert s == 409 and "has not been exported" in g["hata"]
+    s, _, g = iste(adres, "GET", f"/api/itp/{idler[0]}/excel", jeton=giris(adres, "admin"))
+    assert s == 409 and "aktarılmamış" in g["hata"]
+
+
+def test_itp_sablon_gorunen_adi_dile_gore(itp_ortam):
+    """Tablet ITP ayrıntısı ham şablon anahtarı (kp_ciplak) yerine masaüstündeki görünen adı alır
+    (önizlemede bulunan kusur, 2026-11-25)."""
+    adres, db, idler = itp_ortam
+    _dil_ayarla(db, "ali", "en")
+    _, _, d = iste(adres, "GET", f"/api/itp/{idler[0]}", jeton=giris(adres, "ali"))
+    assert d["sablon"] == "kp_ciplak" and d["sablon_adi"] == "Quality Plan – bare pipe (TR)"
+    _, _, g = iste(adres, "GET", "/api/itp", jeton=giris(adres, "admin"))
+    assert g["kayitlar"][0]["sablon_adi"] == "Kalite Planı – çıplak boru (TR)"
+
+
+def test_std_ayrintisinda_yayin_yili_etiketi(ortam):
+    """Standart kaydının 'year' alanı (masaüstünde 'Yayın Yılı') tablet ayrıntısında etiketli görünür."""
+    adres, db = ortam
+    _dil_ayarla(db, "ali", "en")
+    assert iste(adres, "GET", "/api/etiketler", jeton=giris(adres, "ali"))[2]["detay"]["year"] == "Publication Year"
+    assert iste(adres, "GET", "/api/etiketler", jeton=giris(adres, "admin"))[2]["detay"]["year"] == "Yayın Yılı"
+
+
+def test_itp_excel_403_ve_404_ingilizce(itp_ortam):
+    adres, db, idler = itp_ortam
+    _dil_ayarla(db, "ayse", "en")
+    s, _, g = iste(adres, "GET", f"/api/itp/{idler[1]}/excel", jeton=giris(adres, "ayse"))
+    assert s == 403 and "does not allow downloading Excel" in g["hata"]
+    s, _, g = iste(adres, "GET", "/api/itp/99999", jeton=giris(adres, "ayse"))
+    assert s == 404 and not any(ch in g["hata"] for ch in "çğışÇĞİŞ")
+    s, _, g = iste(adres, "POST", "/api/itp", {}, jeton=giris(adres, "ayse"))   # 5d-2: yazma 403
+    assert s == 403 and not any(ch in g["hata"] for ch in "çğışÇĞİŞ")
+    s, _, g = iste(adres, "PATCH", f"/api/itp/{idler[0]}", {}, jeton=giris(adres, "ayse"))
+    assert s == 405 and "does not accept" in g["hata"]
+
+
+# ── Tablet dil düğmesi: PUT /api/ben/dil (V-TE-1, karar 2026-11-25) ───────────
+def _ben_dil_yaz(adres, jeton, dil):
+    return iste(adres, "PUT", "/api/ben/dil", {"dil": dil}, jeton=jeton)
+
+
+def test_dil_duzenle_tr_den_en_e_ve_geri(dilli):
+    adres, db = dilli
+    j = giris(adres, "admin")                               # admin Türkçe
+    s, _, g = _ben_dil_yaz(adres, j, "en")
+    assert s == 200 and g == {"dil": "en"}
+    assert iste(adres, "GET", "/api/ben", jeton=j)[2]["dil"] == "en"
+    # sonraki yanıt metinleri yeni dilde
+    e = iste(adres, "GET", "/api/etiketler", jeton=j)[2]
+    assert e["sutunlar"]["wps"][-1][0] == "Status"
+    assert iste(adres, "GET", "/api/katalog", jeton=j)[2]["dil"] == "en"
+    assert K.dil_oku(db._c, db._c.execute(
+        "SELECT id FROM kullanicilar WHERE ad = 'admin'").fetchone()[0]) == "en"
+    s, _, g = _ben_dil_yaz(adres, j, "tr")
+    assert s == 200 and g == {"dil": "tr"}
+    assert iste(adres, "GET", "/api/etiketler", jeton=j)[2]["sutunlar"]["wps"][-1][0] == "Durum"
+
+
+def test_dil_okuyucu_da_degistirir_ve_baskasininki_degismez(dilli):
+    adres, db = dilli
+    jo = giris(adres, "ayse")                               # Okuyucu, İngilizce
+    assert _ben_dil_yaz(adres, jo, "tr")[0] == 200
+    assert iste(adres, "GET", "/api/ben", jeton=jo)[2]["dil"] == "tr"
+    assert iste(adres, "GET", "/api/ben", jeton=giris(adres, "ali"))[2]["dil"] == "en"
+    assert iste(adres, "GET", "/api/ben", jeton=giris(adres, "admin"))[2]["dil"] == "tr"
+
+
+def test_dil_degisikligi_kayit_degistirmez_ve_olay_yazmaz(dilli):
+    adres, db = dilli
+    onceki = db._c.execute("SELECT COUNT(*) FROM degisiklikler").fetchone()[0]
+    assert _ben_dil_yaz(adres, giris(adres, "ayse"), "tr")[0] == 200
+    assert db._c.execute("SELECT COUNT(*) FROM degisiklikler").fetchone()[0] == onceki
+
+
+def test_dil_jetonsuz_401_gecersiz_400(dilli):
+    adres, _ = dilli
+    assert _ben_dil_yaz(adres, None, "en")[0] == 401
+    assert _ben_dil_yaz(adres, "uydurma", "en")[0] == 401
+    j = giris(adres, "ali")                                 # İngilizce
+    for kotu in ("de", "", None, 5, ["en"]):
+        s, _, g = iste(adres, "PUT", "/api/ben/dil", {"dil": kotu}, jeton=j)
+        assert s == 400 and "hata" in g
+    assert iste(adres, "PUT", "/api/ben/dil", {}, jeton=j)[0] == 400
+    assert iste(adres, "GET", "/api/ben", jeton=j)[2]["dil"] == "en"   # değişmedi
+
+
+def test_dil_uc_yalniz_put(dilli):
+    adres, _ = dilli
+    j = giris(adres, "ali")
+    assert iste(adres, "GET", "/api/ben/dil", jeton=j)[0] in (404, 405)
+    assert iste(adres, "POST", "/api/ben/dil", {"dil": "tr"}, jeton=j)[0] in (404, 405)
+    assert iste(adres, "GET", "/api/ben", jeton=j)[2]["dil"] == "en"
+
+
+# ── Tablet cihaz esleme (spec 2026-11-26 §3-4) ───────────────────────
+YENI = "yeni-tablet-anahtari-0002"
+
+
+def _giris_ham(adres, ad="ali", anahtar=YENI, sifre=SIFRE, **ek):
+    return iste(adres, "POST", "/api/giris", dict({"ad": ad, "sifre": sifre, "cihaz": anahtar,
+                                                   "cihaz_adi": "Android tablet · Chrome"}, **ek))
+
+
+def _bekleme(adres, jeton, basliklar=None):
+    return iste(adres, "GET", "/api/cihaz/bekleme",
+                basliklar=dict({"X-Bekleme": jeton} if jeton is not None else {}, **(basliklar or {})))
+
+
+def _talep_sayisi(db):
+    return db._c.execute("SELECT COUNT(*) FROM cihazlar WHERE durum = 'bekliyor'").fetchone()[0]
+
+
+def _son_olay(db):
+    return db._c.execute("SELECT olay FROM guvenlik ORDER BY id DESC").fetchone()[0]
+
+
+@pytest.mark.parametrize("govde", [{"ad": "ali", "sifre": SIFRE},
+                                   {"ad": "ali", "sifre": "yanlis"},
+                                   {"ad": "ali", "sifre": SIFRE, "cihaz": "kisa"},
+                                   {"ad": "ali", "sifre": SIFRE, "cihaz": 1234567890123456789},
+                                   {"ad": "ali", "sifre": SIFRE, "cihaz": "a/b" * 10}])
+def test_eski_istemci_ya_da_bicimsiz_cihaz_400(ortam, govde):
+    adres, db = ortam
+    s, _, g = iste(adres, "POST", "/api/giris", govde)
+    assert s == 400 and "güncel" in g["hata"]
+    assert db._c.execute("SELECT hatali FROM kullanicilar WHERE ad = 'ali'").fetchone()[0] == 0
+    assert db._c.execute("SELECT COUNT(*) FROM oturumlar").fetchone()[0] == 0
+
+
+def test_yeni_cihaz_202_jeton_vermez_talep_ve_olay(ortam):
+    adres, db = ortam
+    s, _, g = _giris_ham(adres)
+    assert s == 202 and g["durum"] == "onay_bekliyor" and "jeton" not in g
+    assert len(g["kod"]) == 6 and g["kod"].isdigit() and g["gecerlilik_sn"] == 600
+    assert len(g["bekleme"]) >= 40 and _talep_sayisi(db) == 1
+    ad = db._c.execute("SELECT ad FROM cihazlar WHERE durum = 'bekliyor'").fetchone()[0]
+    assert ad == "Android tablet · Chrome" and _son_olay(db) == "cihaz_onay_talebi"
+
+
+def test_yanlis_sifrede_talep_olusmaz_401(ortam):
+    adres, db = ortam
+    s, _, g = _giris_ham(adres, sifre="yanlis-sifre")
+    assert s == 401 and _talep_sayisi(db) == 0
+
+
+def test_onay_akisi_tablet_yonetici(ortam):
+    adres, db = ortam
+    __, __, t = _giris_ham(adres)
+    assert _bekleme(adres, t["bekleme"])[2] == {"durum": "bekliyor"}
+    ja = giris(adres, "admin")
+    s, _, liste = iste(adres, "GET", "/api/cihazlar", jeton=ja)
+    assert s == 200 and len(liste["bekleyenler"]) == 1
+    b = liste["bekleyenler"][0]
+    assert (b["kullanici"], b["kod"], b["ad"], b["rol_adi"], b["kendi"]) == (
+        "ali", t["kod"], "Android tablet · Chrome", "Düzenleyici", False)
+    assert "kullanici_id" not in b
+    assert liste["cihazlar"] and all(x["durum"] in ("onayli", "bekliyor") for x in liste["cihazlar"])
+    ham = json.dumps(liste)
+    assert YENI not in ham and CZ._ozet(YENI) not in ham and "ozet" not in ham
+    s, _, g = iste(adres, "POST", f"/api/cihazlar/{b['id']}/onayla", {"kod": t["kod"]}, jeton=ja)
+    assert s == 200 and g["durum"] == "onayli" and _son_olay(db) == "cihaz_onaylandi"
+    s, _, g = _bekleme(adres, t["bekleme"])
+    assert s == 200 and g["durum"] == "onayli" and g["kullanici"]["ad"] == "ali"
+    assert iste(adres, "GET", "/api/ben", jeton=g["jeton"])[2]["ad"] == "ali"
+    oturum = db._c.execute("SELECT cihaz FROM oturumlar WHERE kullanici_id = (SELECT id FROM "
+                           "kullanicilar WHERE ad = 'ali')").fetchone()[0]
+    assert oturum == f"cihaz:{b['id']}"
+    assert _bekleme(adres, t["bekleme"])[0] == 410                     # tek kullanımlık
+    s, _, g = _giris_ham(adres)                                        # aynı cihaz: onay istemez
+    assert s == 200 and "jeton" in g
+
+
+def test_ret_akisi(ortam):
+    adres, db = ortam
+    __, __, t = _giris_ham(adres)
+    ja = giris(adres, "admin")
+    cid = iste(adres, "GET", "/api/cihazlar", jeton=ja)[2]["bekleyenler"][0]["id"]
+    s, _, g = iste(adres, "POST", f"/api/cihazlar/{cid}/reddet", {"kod": t["kod"]}, jeton=ja)
+    assert s == 200 and g["durum"] == "reddedildi" and _son_olay(db) == "cihaz_reddedildi"
+    assert _bekleme(adres, t["bekleme"])[2] == {"durum": "reddedildi"}
+    assert _bekleme(adres, t["bekleme"])[0] == 410
+    s, _, g = _giris_ham(adres)                                        # V-CE-18 (b): 15 dk bekler
+    assert s == 429 and "reddedildi" in g["hata"] and 0 < g["kalan_sn"] <= 900
+    assert _talep_sayisi(db) == 0
+
+
+@pytest.mark.parametrize("jeton", [None, "uydurma", ""])
+def test_bekleme_bilinmeyen_410(ortam, jeton):
+    adres, _ = ortam
+    _giris_ham(adres)
+    s, _, g = _bekleme(adres, jeton)
+    assert s == 410 and "hata" in g
+
+
+def test_bekleme_bearer_ile_sorulamaz(ortam):
+    adres, _ = ortam
+    __, __, t = _giris_ham(adres)
+    assert iste(adres, "GET", "/api/cihaz/bekleme", jeton=t["bekleme"])[0] == 410
+
+
+def test_bekleme_suresi_dolunca_410(ortam):
+    adres, db = ortam
+    __, __, t = _giris_ham(adres)
+    db._c.execute("UPDATE cihazlar SET bekleme_bitis = 1 WHERE durum = 'bekliyor'")
+    db._c.commit()
+    assert _bekleme(adres, t["bekleme"])[0] == 410
+
+
+def test_cihazlar_yonetici_disi_403(ortam):
+    adres, db = ortam
+    __, __, t = _giris_ham(adres, "ayse")
+    cid = db._c.execute("SELECT id FROM cihazlar WHERE durum = 'bekliyor'").fetchone()[0]
+    for ad in ("ali", "ayse"):
+        j = giris(adres, ad)
+        assert iste(adres, "GET", "/api/cihazlar", jeton=j)[0] == 403
+        for islem in ("onayla", "reddet"):
+            s, _, g = iste(adres, "POST", f"/api/cihazlar/{cid}/{islem}", {"kod": t["kod"]}, jeton=j)
+            assert s == 403 and "hata" in g
+    assert _talep_sayisi(db) == 1
+    assert iste(adres, "GET", "/api/cihazlar")[0] == 401
+
+
+def test_onay_kod_uyusmazligi_409_karar_verilmis_409_yok_404(ortam):
+    adres, db = ortam
+    __, __, t = _giris_ham(adres)
+    ja = giris(adres, "admin")
+    cid = iste(adres, "GET", "/api/cihazlar", jeton=ja)[2]["bekleyenler"][0]["id"]
+    yanlis = "000000" if t["kod"] != "000000" else "111111"
+    s, _, g = iste(adres, "POST", f"/api/cihazlar/{cid}/onayla", {"kod": yanlis}, jeton=ja)
+    assert s == 409 and "Kod" in g["hata"] and _talep_sayisi(db) == 1
+    assert iste(adres, "POST", f"/api/cihazlar/{cid}/onayla", {}, jeton=ja)[0] == 409
+    assert iste(adres, "POST", f"/api/cihazlar/{cid}/onayla", {"kod": t["kod"]}, jeton=ja)[0] == 200
+    s, _, g = iste(adres, "POST", f"/api/cihazlar/{cid}/reddet", {"kod": t["kod"]}, jeton=ja)
+    assert s == 409 and "zaten" in g["hata"]
+    assert iste(adres, "POST", "/api/cihazlar/99999/onayla", {"kod": "1"}, jeton=ja)[0] == 404
+    for yol in ("/api/cihazlar/abc/onayla", "/api/cihazlar/%C2%B2/onayla",
+                f"/api/cihazlar/{cid}/sil", f"/api/cihazlar/{cid}", "/api/cihazlar/" + "9" * 5000 + "/onayla"):
+        assert iste(adres, "POST", yol, {"kod": "1"}, jeton=ja)[0] == 404, yol[:40]
+    assert iste(adres, "GET", f"/api/cihazlar/{cid}/onayla", jeton=ja)[0] == 405
+    assert iste(adres, "POST", "/api/cihazlar", {}, jeton=ja)[0] == 405
+
+
+def test_kaldirilan_cihazin_oturumu_duser(ortam):
+    adres, db = ortam
+    j = giris(adres, "ali")
+    assert iste(adres, "GET", "/api/ben", jeton=j)[0] == 200
+    cid = db._c.execute("SELECT c.id FROM cihazlar c JOIN kullanicilar k ON k.id = c.kullanici_id "
+                        "WHERE k.ad = 'ali'").fetchone()[0]
+    CZ.kaldir(db._c, cid, "admin")
+    assert iste(adres, "GET", "/api/ben", jeton=j)[0] == 401
+    assert giris(adres, "admin")                                       # başka cihazlar etkilenmez
+    assert _giris_ham(adres, "ali", CIHAZ)[0] == 202                   # yeniden onay ister
+
+
+def test_pasif_kullanicida_onay_oturum_acmaz_410(ortam):
+    adres, db = ortam
+    __, __, t = _giris_ham(adres)
+    ja = giris(adres, "admin")
+    cid = iste(adres, "GET", "/api/cihazlar", jeton=ja)[2]["bekleyenler"][0]["id"]
+    assert iste(adres, "POST", f"/api/cihazlar/{cid}/onayla", {"kod": t["kod"]}, jeton=ja)[0] == 200
+    K.pasif_yap(db._c, "ali", yapan="admin")
+    assert _bekleme(adres, t["bekleme"])[0] == 410
+
+
+def test_bekleme_ve_eski_istemci_ingilizce_mesaj(dilli):
+    adres, _ = dilli
+    s, _, g = _bekleme(adres, "uydurma", {"X-Dil": "en"})
+    assert s == 410 and not any(ch in g["hata"] for ch in "çğışÇĞİŞ")
+    s, _, g = iste(adres, "POST", "/api/giris", {"ad": "ali", "sifre": SIFRE}, basliklar={"X-Dil": "en"})
+    assert s == 400 and "update" in g["hata"]
+
+
+def test_sema_surumu_farkliysa_503_yeniden_baslatin(ortam):
+    """Doğrulama O-1 (2026-11-26): veritabanı başka bir program sürümüyle yükseltildiyse (ya da daha
+    eskiyse) çalışan sunucu istek işlemez; eski kodla açık kalan sunucu cihaz onayını atlayamaz."""
+    adres, db = ortam
+    j = giris(adres, "ali")
+    db._c.execute(f"PRAGMA user_version = {database.SEMA_SURUMU + 1}")
+    s, _, g = iste(adres, "GET", "/api/ben", jeton=j)
+    assert s == 503 and "yeniden" in g["hata"]
+    s, _, g = iste(adres, "POST", "/api/giris", {"ad": "ali", "sifre": SIFRE, "cihaz": CIHAZ})
+    assert s == 503
+    db._c.execute(f"PRAGMA user_version = {database.SEMA_SURUMU}")
+    assert iste(adres, "GET", "/api/ben", jeton=j)[0] == 200
+
+
+def test_sema_surumu_okunamazsa_503(ortam, monkeypatch):
+    """Doğrulama DÜŞÜK-2: PRAGMA user_version okunamazsa da güvenli taraf: hizmet yok (503)."""
+    adres, db = ortam
+    gercek = database._baglan
+
+    class _Bag:
+        def __init__(self, c):
+            self._c = c
+
+        def execute(self, sql, *a):
+            if "user_version" in sql:
+                raise sqlite3.DatabaseError("okunamadı")
+            return self._c.execute(sql, *a)
+
+        def __getattr__(self, ad):
+            return getattr(self._c, ad)
+    monkeypatch.setattr(database, "_baglan", lambda yol: _Bag(gercek(yol)))
+    assert iste(adres, "GET", "/api/ben", jeton="x")[0] == 503
+
+
+# ── Cihaz eşleme güvenlik varsayımları (V-CE-17/18/20, 2026-11-26) ────
+def test_yonetici_kendi_talebini_tabletten_onaylayamaz_403(ortam):
+    """V-CE-17 (b): Yönetici kendi yeni cihazını tablet API'siyle onaylayamaz / reddedemez."""
+    adres, db = ortam
+    __, __, t = _giris_ham(adres, "admin")
+    ja = giris(adres, "admin")                                         # onaylı tabletinden
+    b = iste(adres, "GET", "/api/cihazlar", jeton=ja)[2]["bekleyenler"][0]
+    assert b["kullanici"] == "admin" and b["kendi"] is True
+    for islem in ("onayla", "reddet"):
+        s, _, g = iste(adres, "POST", f"/api/cihazlar/{b['id']}/{islem}", {"kod": t["kod"]}, jeton=ja)
+        assert s == 403 and "masaüstü" in g["hata"]
+    assert _talep_sayisi(db) == 1 and _son_olay(db) == "cihaz_karar_reddedildi"   # DÜŞÜK-2
+    CZ.karar_ver(db._c, b["id"], t["kod"], True, "admin")              # masaüstünden onaylanır
+    assert _bekleme(adres, t["bekleme"])[2]["durum"] == "onayli"
+
+
+def test_altmis_sn_icinde_yeniden_giris_ayni_kod_baska_cihaz_429(ortam):
+    """V-CE-18 (a): 60 sn içinde aynı cihaz aynı talebi (kodu) alır, başka cihaz bekler."""
+    adres, db = ortam
+    __, __, t1 = _giris_ham(adres)
+    s, _, t2 = _giris_ham(adres)
+    assert s == 202 and t2["kod"] == t1["kod"] and t2["bekleme"] != t1["bekleme"]
+    assert _bekleme(adres, t1["bekleme"])[0] == 410 and _bekleme(adres, t2["bekleme"])[0] == 200
+    assert _talep_sayisi(db) == 1
+    s, _, g = _giris_ham(adres, anahtar="baska-tablet-anahtari-03")
+    assert s == 429 and 0 < g["kalan_sn"] <= 60 and "sn" in g["hata"] and _talep_sayisi(db) == 1
+
+
+def test_talep_bekle_ingilizce_mesaj(dilli):
+    adres, _ = dilli
+    _giris_ham(adres)
+    s, _, g = iste(adres, "POST", "/api/giris", {"ad": "ali", "sifre": SIFRE, "cihaz": "baska-tablet-anahtari-03"},
+                   basliklar={"X-Dil": "en"})
+    assert s == 429 and "wait" in g["hata"] and not any(ch in g["hata"] for ch in "çğışÇĞİŞ")
+
+
+def test_sifre_sifirlaninca_onayli_tablet_duser_yeniden_onay(ortam):
+    """V-CE-20: Yönetici şifre sıfırlayınca o kullanıcının onaylı cihazları silinir; kendi
+    değişikliğinde kalır."""
+    adres, db = ortam
+    j = giris(adres, "ali")
+    K.sifre_sifirla(db._c, "ali", "Yeni-Sifre-123", yapan="admin")
+    assert iste(adres, "GET", "/api/ben", jeton=j)[0] == 401
+    s, _, g = iste(adres, "POST", "/api/giris", {"ad": "ali", "sifre": "Yeni-Sifre-123", "cihaz": CIHAZ})
+    assert s == 202 and g["durum"] == "onay_bekliyor"
+    assert giris(adres, "ayse")                                        # başkası etkilenmez
+    K.sifre_degistir(db._c, "ayse", SIFRE, "Yeni-Sifre-456")
+    s, _, g = iste(adres, "POST", "/api/giris", {"ad": "ayse", "sifre": "Yeni-Sifre-456", "cihaz": CIHAZ})
+    assert s == 200 and "jeton" in g
+
+
+# ── kod partisi C (2026-12-04): V-CE-22 D-3/D-4, V-CE-27, V-CE-28 ─────
+def _olaylar_kullanici(db, ad):
+    return [r[0] for r in db._c.execute("SELECT olay FROM guvenlik WHERE kullanici = ? ORDER BY id",
+                                        (ad,))]
+
+
+def _vazgec(adres, jeton):
+    return iste(adres, "DELETE", "/api/cihaz/bekleme",
+                basliklar={"X-Bekleme": jeton} if jeton is not None else {})
+
+
+def test_d4_vazgec_sunucudaki_talebi_iptal_eder(ortam):
+    adres, db = ortam
+    __, __, t = _giris_ham(adres)
+    s, _, g = _vazgec(adres, t["bekleme"])
+    assert s == 200 and g == {"tamam": True} and _son_olay(db) == "cihaz_talep_iptal"
+    assert _bekleme(adres, t["bekleme"])[0] == 410
+    ja = giris(adres, "admin")
+    assert iste(adres, "GET", "/api/cihazlar", jeton=ja)[2]["bekleyenler"] == []
+    cid = db._c.execute("SELECT id FROM cihazlar WHERE durum = 'bekliyor'").fetchone()[0]
+    s, _, g = iste(adres, "POST", f"/api/cihazlar/{cid}/onayla", {"kod": t["kod"]}, jeton=ja)
+    assert s == 410                                                    # artık onaylanamaz
+    assert _vazgec(adres, t["bekleme"])[0] == 410                      # ikinci kez
+    for jeton in (None, "", "uydurma"):
+        assert _vazgec(adres, jeton)[0] == 410
+    assert iste(adres, "PUT", "/api/cihaz/bekleme", {}, basliklar={"X-Bekleme": "x"})[0] == 405
+
+
+def test_d4_vazgec_bearer_jetonuyla_calismaz(ortam):
+    adres, db = ortam
+    __, __, t = _giris_ham(adres)
+    assert iste(adres, "DELETE", "/api/cihaz/bekleme", jeton=t["bekleme"])[0] == 410
+    assert _talep_sayisi(db) == 1 and _bekleme(adres, t["bekleme"])[2] == {"durum": "bekliyor"}
+
+
+def test_d3_202_alan_giris_basarili_giris_yazilmaz(ortam):
+    adres, db = ortam
+    once = len(_olaylar_kullanici(db, "ali"))
+    assert _giris_ham(adres)[0] == 202
+    assert _olaylar_kullanici(db, "ali")[once:] == ["giris_onay_bekliyor", "cihaz_onay_talebi"]
+    assert _giris_ham(adres, anahtar="baska-tablet-anahtari-03")[0] == 429
+    assert _olaylar_kullanici(db, "ali")[-1] == "giris_bekletildi"
+    assert "giris" not in _olaylar_kullanici(db, "ali")[once:]
+    assert giris(adres, "ali") and _olaylar_kullanici(db, "ali")[-1] == "giris"   # onaylı cihaz
+    assert _olaylar_kullanici(db, "ali")[once:].count("giris") == 1
+
+
+def test_d3_onaydan_sonra_yoklamada_giris_olayi(ortam):
+    adres, db = ortam
+    __, __, t = _giris_ham(adres)
+    CZ.karar_ver(db._c, db._c.execute("SELECT id FROM cihazlar WHERE durum = 'bekliyor'").fetchone()[0],
+                 t["kod"], True, "admin")
+    assert "giris" not in _olaylar_kullanici(db, "ali")[-3:]
+    assert _bekleme(adres, t["bekleme"])[2]["durum"] == "onayli"
+    assert _olaylar_kullanici(db, "ali")[-1] == "giris"
+
+
+def test_v_ce_27_talebi_acan_tabletten_onaylanamaz_403(ortam):
+    adres, db = ortam
+    ali_cihaz = db._c.execute("SELECT c.id FROM cihazlar c JOIN kullanicilar k ON k.id = c.kullanici_id "
+                              "WHERE k.ad = 'ali'").fetchone()[0]
+    CZ.kaldir(db._c, ali_cihaz, "admin")
+    s, _, t = _giris_ham(adres, "ali", CIHAZ)        # ali, admin'in onaylı tabletinden talep açar
+    assert s == 202
+    ja = giris(adres, "admin")                         # admin aynı tablette (CIHAZ)
+    b = iste(adres, "GET", "/api/cihazlar", jeton=ja)[2]["bekleyenler"][0]
+    for islem in ("onayla", "reddet"):
+        s, _, g = iste(adres, "POST", f"/api/cihazlar/{b['id']}/{islem}", {"kod": t["kod"]}, jeton=ja)
+        assert s == 403 and "aynı cihaz" in g["hata"]
+    assert _talep_sayisi(db) == 1
+    diger = "admin-ikinci-tablet-0001"
+    cihaz_onayla(db, "admin", diger)
+    s, _, g = iste(adres, "POST", "/api/giris", {"ad": "admin", "sifre": SIFRE, "cihaz": diger})
+    assert s == 200
+    s, _, g = iste(adres, "POST", f"/api/cihazlar/{b['id']}/onayla", {"kod": t["kod"]}, jeton=g["jeton"])
+    assert s == 200 and g["durum"] == "onayli"
+
+
+def test_v_ce_28_dogrulama_sonrasi_sifirlama_401_talep_yok(ortam, monkeypatch):
+    """Şifre doğrulandıktan hemen sonra (cihaz kararından önce) Yönetici şifreyi sıfırlarsa: 401,
+    talep açılmaz, olay 'giris_iptal'."""
+    adres, db = ortam
+    gercek = K.giris
+
+    def araya_giren(c, *a, **k):
+        kul = gercek(c, *a, **k)
+        baska = sqlite3.connect(database.db_yolu(), timeout=5)   # masaüstü (ayrı bağlantı)
+        try:
+            K.sifre_sifirla(baska, "ali", "Yeni-Sifre-123", yapan="admin")
+        finally:
+            baska.close()
+        return kul
+    monkeypatch.setattr(sunucu.kimlik, "giris", araya_giren)
+    s, _, g = _giris_ham(adres)
+    assert s == 401 and "jeton" not in g and "bekleme" not in g and "yeniden" in g["hata"]
+    assert _talep_sayisi(db) == 0 and _son_olay(db) == "giris_iptal"

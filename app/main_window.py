@@ -9,16 +9,19 @@ hover ile genişleyen menü animasyonu kaldırıldı — her biri tüm pencereni
 çizimini tetikliyordu.
 """
 
-from PyQt6.QtWidgets import (
+import sqlite3
+import traceback
+
+from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
     QFrame, QLabel, QButtonGroup, QSizeGrip, QStackedWidget, QMessageBox, QApplication, QDialog,
     QDialogButtonBox, QPlainTextEdit
 )
-from PyQt6.QtCore import QEvent, Qt, QTimer, QPoint, QSettings
-from PyQt6.QtGui import QGuiApplication, QKeySequence, QShortcut
+from PySide6.QtCore import QEvent, Qt, QTimer, QPoint, QSettings
+from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
 
 from . import __app_name__
-from . import dil, kimlik
+from . import cihaz, dil, itp_arka, kimlik
 from .dil import N_, _
 from . import theme
 from .database import Database
@@ -27,6 +30,7 @@ from .itp_sekme import ITPSekme
 from .sartname_sekme import SartnameSekme
 from .giris_penceresi import KilitDialog, SifreDegistirDialog
 from .yonetim_sayfalari import DegisiklikPage, FirmaPage, KullanicilarPage
+from .cihaz_sayfasi import CihazlarPage, CihazOnayDialog
 
 
 class CustomTitleBar(QFrame):
@@ -144,7 +148,7 @@ MENU = (
                             ("📘", N_("Şartnameler"), 6)]),
 )
 MENU_YONETIM = (N_("YÖNETİM"), [("👥", N_("Kullanıcılar"), 7), ("🧾", N_("Değişiklik Kaydı"), 8),
-                            ("🏢", N_("Firma Bilgileri"), 9)])
+                            ("🏢", N_("Firma Bilgileri"), 9), ("📱", N_("Cihazlar"), 10)])
 
 
 class Sidebar(QFrame):
@@ -232,6 +236,11 @@ class MainWindow(QMainWindow):
         self.db = db or Database()
         self._goc_ozeti_planli = False   # müşteri göçü özeti açılışta bir kez gösterilir
         self._zorla_kapat = False   # kilit iptali: kaydedilmemiş ITP sorulmaz, kaydedilmez
+        # tablet cihaz onayı (spec 2026-11-26 §4.1): yalnız Yönetici; her talep bu oturumda bir kez
+        self.cihaz_onay_penceresi = None
+        self._gosterilen_talepler = set()   # (cihaz id, talep zamanı)
+        self._talep_imzasi = ()
+        self._kilitli = False               # hareketsizlik kilidindeyken onay penceresi açılmaz
         k = self.db.kullanici
         self.yonetici = k is not None and k.rol == kimlik.YONETICI
         self.settings = QSettings("KaliteYS", "WPS_PQR")
@@ -302,7 +311,12 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, self.goc_ozeti_goster)   # pencere çizildikten sonra
 
     def goc_ozeti_goster(self):
-        """Şema 8 göçü bu açılışta çalıştıysa sonucu bir kez bildirir (sessiz olmasın)."""
+        """Şema 8 / 9 göçü bu açılışta çalıştıysa sonucu bir kez bildirir (sessiz olmasın)."""
+        if self.db.cihaz_goc_ozeti:
+            self.db.cihaz_goc_ozeti = False
+            QMessageBox.information(self, _("Tablet güvenliği"), _(
+                "Tablet güvenliği güncellendi: tabletler bir sonraki girişte bu bilgisayardan onay "
+                "isteyecek. Tablet sunucusu açıksa kapatıp yeniden açın."))
         ozet = self.db.musteri_goc_ozeti
         if not isinstance(ozet, dict):
             return
@@ -340,6 +354,9 @@ class MainWindow(QMainWindow):
                                           and self.sartname_page.kapatilabilir()):
             olay.ignore()
             return
+        if self._zorla_kapat:   # kilit iptali: süren Excel aktarımı beklenir, kayıt hatası günlüğe
+            itp_arka.isleri_bekle()
+            self._aktarim_hatalarini_gunluge_yaz()
         self.std_page.kontrolu_durdur()
         self._suzgeci_kaldir()
         super().closeEvent(olay)
@@ -347,6 +364,29 @@ class MainWindow(QMainWindow):
     def kilitle(self):
         """İçeriği ve açık pencereleri gizler, şifre ister; vazgeçilirse programı kapatır."""
         self.bos_kilit_zamanlayici.stop()
+        self._kilitli = True
+        try:
+            self._kilit_ekrani()
+        finally:
+            self._kilitli = False
+        if not self._zorla_kapat:          # kilit iptalinde (kimlik doğrulanmadı) gösterilmez
+            self.itp_page.editor.bekleyen_mesajlari_goster()
+        else:
+            self._aktarim_hatalarini_gunluge_yaz()
+
+    def _aktarim_hatalarini_gunluge_yaz(self):
+        """Kilit iptalinde bekleyen aktarım iletileri gösterilmez (kimlik doğrulanmadı); hata olanlar
+        kaybolmasın diye güvenlik günlüğüne yazılır (dosya yolu + neden). Kapanış bozulmaz."""
+        k = self.db.kullanici
+        for _tur, baslik, metin in self.itp_page.editor.bekleyen_hatalari_al():
+            try:
+                with self.db._c:
+                    kimlik._olay(self.db._c, "itp_aktarim_kayit_hatasi", k.ad if k else "",
+                                 yapan=k.ad if k else "", ayrinti=f"{baslik}: {metin}")
+            except sqlite3.Error:      # kapanış sürer; iz en azından konsola düşer
+                traceback.print_exc()
+
+    def _kilit_ekrani(self):
         orta = self.centralWidget()
         orta.hide()
         # Açık düzenleme/ayrıntı pencereleri: hide() exec döngüsünü bitirip girdiyi kaybettirir;
@@ -385,6 +425,35 @@ class MainWindow(QMainWindow):
                 sayfa.refresh()
             if self.yonetici:
                 self.degisiklik_page.refresh()
+        if self.yonetici:
+            self.cihaz_talepleri_kontrol()
+
+    def cihaz_talepleri_kontrol(self):
+        """Yönetici oturumunda bekleyen cihaz talepleri: Cihazlar sayfası tazelenir; bu oturumda henüz
+        gösterilmemiş talep için kipli olmayan onay penceresi (aynı anda tek pencere; kilitliyken yok)."""
+        if not self.yonetici or self._kilitli:
+            return
+        try:
+            # D-5 (V-CE-22): rol bu oturumda düştüyse kod gösteren pencere açılmaz (karar da yazılmaz)
+            if not cihaz.karar_yetkisi(self.db._c, self.db.kullanici.ad if self.db.kullanici else None):
+                return
+            talepler = cihaz.bekleyenler(self.db._c)
+        except sqlite3.Error:      # anlık kilit vb.: sonraki yoklamada
+            return
+        imza = tuple((t["id"], t["olusturma"]) for t in talepler)
+        if imza != self._talep_imzasi:
+            self._talep_imzasi = imza
+            self.cihazlar_page.refresh()
+        if self.cihaz_onay_penceresi is not None and self.cihaz_onay_penceresi.isVisible():
+            return
+        for t in talepler:
+            anahtar = (t["id"], t["olusturma"])
+            if anahtar not in self._gosterilen_talepler:
+                self._gosterilen_talepler.add(anahtar)
+                self.cihaz_onay_penceresi = CihazOnayDialog(
+                    self.db, t, self, bitti=lambda: self.cihazlar_page.refresh())
+                self.cihaz_onay_penceresi.show()
+                return
 
     def sifre_degistir(self):
         k = self.db.kullanici
@@ -426,9 +495,13 @@ class MainWindow(QMainWindow):
         self.home_page = HomePage(self.db, self.stacked)
         self.wps_page = WPSPage(self.db)
         self.pqr_page = PQRPage(self.db, self.wps_page)
-        self.std_page = STDPage(self.db, on_data_changed=self.home_page.refresh)
+        self.std_page = STDPage(self.db, on_data_changed=self.home_page.refresh,
+                                guncel_sayfa=lambda: self.std_page)
         self.cert_page = CertPage(self.db, on_data_changed=self.home_page.refresh)
         self.itp_page = ITPSekme(self.db)
+        # D-c: kilit ekranı açıkken biten Excel aktarımının iletisi bekler (kilit açılınca gösterilir)
+        # kilit iptalinde de (_zorla_kapat): kilitle'nin finally'si _kilitli'yi aboutToQuit'ten önce siler
+        self.itp_page.editor.ekran_kilitli = lambda: self._kilitli or self._zorla_kapat
         self.sartname_page = SartnameSekme(self.db)
 
         self.stacked.addWidget(self.home_page)
@@ -438,16 +511,19 @@ class MainWindow(QMainWindow):
         self.stacked.addWidget(self.cert_page)
         self.stacked.addWidget(self.itp_page)   # indeks 5 (V-4-2)
         self.stacked.addWidget(self.sartname_page)   # indeks 6 (Plan 5b-2a; herkes)
-        if self.yonetici:                       # indeks 7, 8, 9: yalnız yönetici
+        if self.yonetici:                       # indeks 7, 8, 9, 10: yalnız yönetici
             self.kullanicilar_page = KullanicilarPage(self.db)
             self.degisiklik_page = DegisiklikPage(self.db)
             self.firma_page = FirmaPage(self.db)
+            self.cihazlar_page = CihazlarPage(self.db)
             self.stacked.addWidget(self.kullanicilar_page)
             self.stacked.addWidget(self.degisiklik_page)
             self.stacked.addWidget(self.firma_page)
+            self.stacked.addWidget(self.cihazlar_page)   # indeks 10 (spec 2026-11-26)
             self.stacked.currentChanged.connect(
                 lambda i: self.degisiklik_page.refresh() if i == 8 else
-                self.firma_page.refresh() if i == 9 else None)
+                self.firma_page.refresh() if i == 9 else
+                self.cihazlar_page.refresh() if i == 10 else None)
 
         # Refresh home on switch
         self.stacked.currentChanged.connect(
@@ -481,26 +557,29 @@ class MainWindow(QMainWindow):
 
     def toggle_theme(self):
         """Koyu ↔ açık tema arasında geçiş yapar ve seçimi kaydeder."""
-        if self.std_page.kontrol_suruyor():   # sayfa yeniden kurulunca işçisi yok edilir: çökme
-            QMessageBox.information(self, _("Tema"), _("Standart güncelleme kontrolü sürüyor; "
-                                    "bitince tema değiştirilebilir."))
+        if self.itp_page.excel_bekleniyor():   # yeniden kurulum aktarımı sayfasız bırakmasın
             return
         self._page_index = self.stacked.currentIndex()
         new_theme = "light" if theme.current() == "dark" else "dark"
         theme.set_theme(new_theme)
         self.settings.setValue("theme", new_theme)
-        # ITP / şartname: açık kayıt + kaydedilmemiş girdiler taşınır (V-4-3)
+        self._yeniden_kur()
+
+    def _yeniden_kur(self):
+        """Tema / dil geçişi: pencere yeniden kurulur. ITP / şartname: açık kayıt + kaydedilmemiş
+        girdiler taşınır (V-4-3); süren standart kontrolünü yeni Standartlar sayfası devralır
+        (işçi yok edilmez, sonuçları kaybolmaz; kullanıcı isteği 2026-11-25)."""
         itp_durum, sartname_durum = self.itp_page.durum(), self.sartname_page.durum()
+        std_durum = self.std_page.kontrol_durumu()
         self._build_ui()
         self.itp_page.durumu_yukle(itp_durum)
         self.sartname_page.durumu_yukle(sartname_durum)
+        self.std_page.kontrol_devral(std_durum)
 
     def toggle_dil(self):
         """Türkçe ↔ İngilizce: kullanıcının dili kaydedilir, pencere tema geçişindeki gibi
         yeniden kurulur (ITP ve şartname girdileri taşınır)."""
-        if self.std_page.kontrol_suruyor():   # sayfa yeniden kurulunca işçisi yok edilir: çökme
-            QMessageBox.information(self, _("Dil"), _("Standart güncelleme kontrolü sürüyor; bitince "
-                                                "dil değiştirilebilir."))
+        if self.itp_page.excel_bekleniyor():
             return
         yeni = "en" if dil.etkin() == "tr" else "tr"
         k = self.db.kullanici
@@ -509,10 +588,7 @@ class MainWindow(QMainWindow):
             self.settings.setValue("dil_son", yeni)
         dil.ayarla(yeni)
         self._page_index = self.stacked.currentIndex()
-        itp_durum, sartname_durum = self.itp_page.durum(), self.sartname_page.durum()
-        self._build_ui()
-        self.itp_page.durumu_yukle(itp_durum)
-        self.sartname_page.durumu_yukle(sartname_durum)
+        self._yeniden_kur()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

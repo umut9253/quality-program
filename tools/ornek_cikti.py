@@ -21,9 +21,9 @@ FIRMA = "ÖRNEK FİRMA"   # kurgusal üretici adı (örnek çıktılar)
 # Kurgusal başlıklar (2026-11-02): gerçek müşteri / proje / sipariş / kişi adı yok. Teknik veri
 # (çap, et, kalite, kaplama) şablonların esas alındığı siparişlerle aynı (golden testler).
 # ITP (EN) başlıkları ASCII: İngilizce belgede Türkçe karakter testi.
-KURUM_C_BASLIK = Baslik("ITP-ORNEK-001", "0", "B", "17.03.2026", "EXAMPLE CUSTOMER LTD.",
-                     "Example Gas Pipeline Project", "PO-0001", "Quality Engineer",
-                     "Quality Manager", "General Manager")
+ORNEK_BASLIK = Baslik("ITP-ORNEK-001", "0", "B", "17.03.2026", "EXAMPLE CUSTOMER LTD.",
+                      "Example Gas Pipeline Project", "PO-0001", "Quality Engineer",
+                      "Quality Manager", "General Manager")
 KURUM_AS_BASLIK = Baslik("KP-ORNEK-001", "0", "B", "16.04.2026", "ÖRNEK MÜHENDİSLİK LTD.",
                       "Örnek Doğalgaz Deplase Projesi", "SIP-0001", "Kalite Mühendisi",
                       "Kalite Müdürü", "Genel Müdür")
@@ -32,25 +32,28 @@ KARISIK_BASLIK = Baslik("ITP-ORNEK-003", "0", "B", "27.10.2026", "EXAMPLE CUSTOM
                         "General Manager")
 
 
-def _kurum_c(no, D, t, kaplama, **kw):
+def _ornek(no, D, t, kaplama, **kw):
     return Kalem(no=no, psl="PSL 2", grade="X52M", D=D, t=t, boy_m=12, miktar_m=100,
                  amac="doğalgaz", dis_kaplama=kaplama, **kw)
 
 
-KURUM_C = [_kurum_c(1, 323.9, 7.9, "3LPE", kaplama_sinifi="B", kalinlik_sinifi=2),
-        _kurum_c(2, 219, 6.4, "FBE"), _kurum_c(3, 168, 5.6, "FBE"),
-        _kurum_c(4, 114.3, 5.6, "3LPE", kaplama_sinifi="B", kalinlik_sinifi=2)]
+ORNEK = [_ornek(1, 323.9, 7.9, "3LPE", kaplama_sinifi="B", kalinlik_sinifi=2),
+         _ornek(2, 219, 6.4, "FBE"), _ornek(3, 168, 5.6, "FBE"),
+         _ornek(4, 114.3, 5.6, "3LPE", kaplama_sinifi="B", kalinlik_sinifi=2)]
 KURUM_AS = [Kalem(no=1, psl="PSL 2", grade="X65M", D=406.4, t=8.7, boy_m=12, miktar_m=650,
                amac="doğalgaz")]
-KURUM_AS_KAPLAMA = [dataclasses.replace(KURUM_AS[0], dis_kaplama="3LPE", kaplama_sinifi="B",
-                                     kalinlik_sinifi=2)]
+# V-KP-33 (kullanıcı kararı 2026-12-09): referans KURUM_AŞ ITP'si DIN 30670-1 kullanır. DN 400, sınıf N,
+# kalınlık = Tablo 3 n değeri (250 < DN < 500); sabit yazılı (public kopyada standart verisi yok), test denetler.
+KURUM_AS_KAPLAMA = [dataclasses.replace(KURUM_AS[0], dis_kaplama="3LPE",
+                                     dis_kaplama_standardi="DIN 30670-1", kaplama_sinifi="N",
+                                     kaplama_kalinligi=2.2, dn=400)]
 KARISIK = [Kalem(no=1, psl="PSL 1", grade="B", D=219.1, t=6.4, boy_m=12, miktar_m=100,
                  amac="su"),
            Kalem(no=2, psl="PSL 2", grade="X52M", D=323.9, t=7.9, boy_m=12, miktar_m=100,
                  amac="doğalgaz")]
 
 SIPARISLER = [
-    ("ITP-ornek.xlsx", "itp_en", KURUM_C_BASLIK, KURUM_C),
+    ("ITP-ornek.xlsx", "itp_en", ORNEK_BASLIK, ORNEK),
     ("KP-ciplak-ornek.xlsx", "kp_ciplak", KURUM_AS_BASLIK, KURUM_AS),
     ("KP-kaplama-ornek.xlsx", "kp_kaplama", KURUM_AS_BASLIK, KURUM_AS_KAPLAMA),
     ("ITP-karisik-PSL-ornek.xlsx", "itp_en", KARISIK_BASLIK, KARISIK),

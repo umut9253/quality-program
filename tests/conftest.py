@@ -13,7 +13,8 @@ import shutil
 import sqlite3
 import tempfile
 
-from PyQt6 import QtCore
+import pytest
+from PySide6 import QtCore
 
 _GercekAyarlar = QtCore.QSettings
 
@@ -35,6 +36,19 @@ atexit.register(shutil.rmtree, _AYAR_KLASORU, ignore_errors=True)
 from tests import _koruma  # noqa: E402
 
 sqlite3.connect = _koruma.sar(sqlite3.connect)
+
+
+@pytest.fixture(autouse=True)
+def _surec_durumu_geri_yukle():
+    """Süreç geneli durum testten teste sızmaz (2026-12-07): MainWindow.toggle_dil gibi gerçek akışlar
+    dil.ayarla("en") yapar, pencere fixture'ları QSettings INI yolunu tmp_path'e çevirir; geri
+    alınmazsa xdist'te aynı işçideki sonraki testler İngilizce mesaj görür / silinmiş klasöre yazar."""
+    from app import dil
+    eski_dil = dil._etkin
+    yield
+    dil._etkin = eski_dil
+    _TestAyarlari.setDefaultFormat(_GercekAyarlar.Format.IniFormat)
+    _TestAyarlari.setPath(_GercekAyarlar.Format.IniFormat, _GercekAyarlar.Scope.UserScope, _AYAR_KLASORU)
 
 
 # --- public depo: standart verisi gerektiren testler (tests/standart_verisi_gerekir.txt) ---

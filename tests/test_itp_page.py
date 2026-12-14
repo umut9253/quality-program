@@ -8,12 +8,14 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import openpyxl  # noqa: E402
 import pytest  # noqa: E402
 import dataclasses  # noqa: E402
-from PyQt6.QtCore import Qt  # noqa: E402
-from PyQt6.QtWidgets import QApplication, QStackedWidget  # noqa: E402
+import re  # noqa: E402
+from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtWidgets import QApplication, QStackedWidget  # noqa: E402
 
 from app import itp_page as modul  # noqa: E402
 from app.firma import Firma  # noqa: E402
 from app.itp.dokuman import Dokuman  # noqa: E402
+from app.sayi_yazim import sayi_oku, sayi_yaz  # noqa: E402
 from app.itp_page import (C_D, C_KALITE, C_PSL, C_SINIF, C_KAPLAMA, SABLON_SECENEKLERI,  # noqa: E402
                           ITPPage)
 
@@ -52,7 +54,7 @@ def test_ornek_siparis_doldurur(sayfa):
     assert sayfa.table.cellWidget(0, C_KALITE).currentText() == "X52M"
     assert sayfa.table.cellWidget(0, C_KAPLAMA).currentText() == "3LPE"
     assert sayfa.table.cellWidget(0, C_SINIF).currentText() == "B"
-    assert sayfa.table.item(0, C_D).text() == "323.9"
+    assert sayfa.table.item(0, C_D).text() == "323,9"
 
 
 @pytest.mark.parametrize("indeks", range(len(SABLON_SECENEKLERI)))
@@ -128,10 +130,10 @@ def test_excel_dosya_adi_onerisinde_gecersiz_karakter_olmaz(sayfa, monkeypatch):
 
     monkeypatch.setattr(modul.QFileDialog, "getSaveFileName", staticmethod(sahte_dialog))
     sayfa.ornek_yukle()
-    sayfa.alanlar["dokuman_no"].setText('NOK/ITP:01*A?"<B>|C\\D')
+    sayfa.alanlar["dokuman_no"].setText('ABC/ITP:01*A?"<B>|C\\D')
     sayfa.olustur()
     assert sayfa.excel_aktar() is None
-    assert istenen["ad"] == "ITP-01-A---B--C-D.xlsx"
+    assert istenen["ad"] == "ABC-ITP-01-A---B--C-D.xlsx"
 
 
 def test_menude_indeks_5(app):
@@ -173,8 +175,8 @@ def test_ornek_kayipsiz_sayi(sayfa):
     ornek = Kalem(no=1, psl="PSL 2", grade="X52M", D=323.9, t=12.7, boy_m=12.123456789,
                   miktar_m=1234567890123.0, amac="doğalgaz", dis_kaplama="çıplak")
     sayfa.satir_ekle(ornek)
-    assert float(sayfa.table.item(0, modul.C_BOY).text()) == 12.123456789
-    assert float(sayfa.table.item(0, modul.C_MIKTAR).text()) == 1234567890123.0
+    assert sayi_oku(sayfa.table.item(0, modul.C_BOY).text()) == 12.123456789
+    assert sayi_oku(sayfa.table.item(0, modul.C_MIKTAR).text()) == 1234567890123.0
 
 
 def test_yeni_satir_no_max_arti_bir(sayfa):
@@ -235,10 +237,10 @@ def test_satir_sil_secili_satiri_siler(sayfa):
     assert [sayfa.table.item(r, modul.C_NO).text() for r in range(3)] == ["1", "3", "4"]
 
 
-@pytest.mark.parametrize("ad, sablon, adet", [("kurum_c", "itp_en", 4), ("kurum_as", "kp_ciplak", 1),
+@pytest.mark.parametrize("ad, sablon, adet", [("ornek", "itp_en", 4), ("kurum_as", "kp_ciplak", 1),
                                               ("kurum_as_kaplama", "kp_kaplama", 1)])
 def test_ornek_secimi_sablonu_ve_kalemleri_yukler(sayfa, ad, sablon, adet):
-    # U-4 (V-4-5): KURUM_C (ITP) veya KURUM_AŞ (KP) örneği seçilebilir
+    # U-4 (V-4-5): örnek ITP veya KURUM_AŞ (KP) örneği seçilebilir
     sayfa.ornek_yukle(ad)
     assert sayfa.cmb_sablon.currentData() == sablon
     assert sayfa.table.rowCount() == adet
@@ -327,6 +329,9 @@ def test_sinifsiz_kaplamada_sinif_combolari_yok_ve_pasif(sayfa, kaplama):
     cb = sayfa.table.cellWidget(0, C_SINIF)
     assert cb.currentText() == modul.YOK and not cb.isEnabled()
     it = sayfa.table.item(0, modul.C_KALINLIK)
+    if kaplama == "FBE":     # Plan 7 G10 (kod partisi G): epoksi kat kalınlıkları µm, boş = standart
+        assert it.text() == "" and it.flags() & Qt.ItemFlag.ItemIsEditable
+        return
     assert it.text() == modul.YOK and not (it.flags() & Qt.ItemFlag.ItemIsEditable)
 
 
@@ -391,7 +396,9 @@ def test_kaydet_dugmesi_on_kaydet_cagirir(app):
     s = ITPPage(mesaj=lambda *a: None, on_kaydet=lambda g: gelen.append(g) or True, firma=firma_ayar)
     s.kaydi_yukle(_kayit())
     s.alanlar["proje"].setText("P2")
-    s.btn_kaydet.click()
+    s.btn_kaydet.click()            # V-KP-74 (2026-12-09, kp-k0): ilk basış yalnız önizleme
+    assert gelen == [] and s.dokuman is not None and s.degisti
+    s.btn_kaydet.click()            # önizleme güncel: kaydeder
     assert gelen and gelen[0][1].proje == "P2" and not s.degisti
 
 
@@ -411,7 +418,7 @@ def test_onek_duzeltme_onayi_kayda_gecer(app, monkeypatch):
     gercek = modul.olustur
     monkeypatch.setattr(modul, "olustur", _onek_hatali_olustur(gercek))
     s = ITPPage(mesaj=lambda tur, b, m: True if tur == "soru" else None, firma=firma_ayar)
-    s.ornek_yukle("kurum_c")
+    s.ornek_yukle("ornek")
     s.olustur()
     assert s.onek_duzelt and s.girdi_verisi()[3] is True
 
@@ -421,7 +428,7 @@ def test_taslak_aktarimi_on_aktarim_cagirir_kilitli_cagirmaz(app, tmp_path, monk
     monkeypatch.setattr(modul.QFileDialog, "getSaveFileName",
                         lambda *a, **k: (str(tmp_path / "x.xlsx"), ""))
     s = ITPPage(mesaj=lambda *a: None, on_kaydet=lambda g: True,
-                on_aktarim=lambda d: aktarilan.append(d), firma=firma_ayar)
+                on_aktarim=lambda d, a: aktarilan.append(d) or True, firma=firma_ayar)
     s.kaydi_yukle(_kayit())
     assert s.excel_aktar() and aktarilan == [s.dokuman]
     s.kaydi_yukle(R.onayla(_kayit(), "05.11.2026", "", "a", firma=FIRMA))
@@ -433,7 +440,7 @@ def test_kaydedilmemis_taslak_aktarimdan_once_kaydedilir(app, tmp_path, monkeypa
     monkeypatch.setattr(modul.QFileDialog, "getSaveFileName",
                         lambda *a, **k: (str(tmp_path / "x.xlsx"), ""))
     s = ITPPage(mesaj=lambda *a: None, on_kaydet=lambda g: sira.append("kaydet") or True,
-                on_aktarim=lambda d: sira.append("aktar"), firma=firma_ayar)
+                on_aktarim=lambda d, a: sira.append("aktar") or True, firma=firma_ayar)
     s.kaydi_yukle(_kayit())
     s.alanlar["proje"].setText("P3")
     assert s.excel_aktar() and sira == ["kaydet", "aktar"]
@@ -447,7 +454,7 @@ def test_acilan_kayitta_onek_onayi_kaydedilmeden_aktarilirsa_kayda_gecer(app, tm
     monkeypatch.setattr(modul.QFileDialog, "getSaveFileName",
                         lambda *a, **k: (str(tmp_path / "x.xlsx"), ""))
     s = ITPPage(mesaj=lambda tur, b, m: True if tur == "soru" else None,
-                on_kaydet=lambda g: gelen.append(g) or True, on_aktarim=lambda d: None, firma=firma_ayar)
+                on_kaydet=lambda g: gelen.append(g) or True, on_aktarim=lambda d, a: True, firma=firma_ayar)
     s.kaydi_yukle(_kayit())
     assert s.onek_duzelt and s.degisti
     assert s.excel_aktar() and gelen and gelen[-1][3] is True
@@ -479,8 +486,8 @@ def _madde(id_, kontrol, kabul, etki="ek", en=None, tur="ek_satir", **kw):
             "satir": satir, "yeni_bolum": None, "etki": etki, **kw}
 
 
-def _sartname(maddeler, ad="Test Şartnamesi", rev="1", rev_sira=0):
-    v = dict(_S.kayit_kur("KURUM", ad, "genel"), rev=rev, rev_sira=rev_sira,
+def _sartname(maddeler, ad="Test Şartnamesi", rev="1", rev_sira=0, musteri_id=None):
+    v = dict(_S.kayit_kur("KURUM", ad, "genel", musteri_id=musteri_id), rev=rev, rev_sira=rev_sira,
              durum=_S.YURURLUKTE, maddeler=list(maddeler))
     _S.tutarlilik_kontrol(v)
     return v
@@ -626,7 +633,7 @@ def test_5c2_durum_secimi_tasir(app, mesajlar):
 
 
 def test_5c2_secim_penceresi_sonuc(app):
-    from PyQt6.QtCore import Qt
+    from PySide6.QtCore import Qt
     from app.itp.siparis_secim import secim_satirlari
     from app.itp_page import SartnameSecDialog
     g = [{"id": "g1", "ad": {"tr": "İlk gün", "en": "First day"}}]
@@ -703,7 +710,7 @@ def test_d3_secim_penceresi_ingilizce(app):
 
 
 def test_d6_yururlukte_olmayan_secili_kayit_adiyla_ve_gruplariyla_kalir(app):
-    from PyQt6.QtCore import Qt
+    from PySide6.QtCore import Qt
     from app.itp_page import SartnameSecDialog
     d = SartnameSecDialog([], [{"id": 7, "gruplar": ["g1"]}], adlar={7: "Eski Şartname Rev. 3"})
     oge = d.agac.topLevelItem(0)
@@ -918,7 +925,7 @@ def _uygulanmaz_yap(p, kontrol):
 
 
 def test_ag5c3_b01_uygulanmaz_satirda_sag_tik_ve_duzelt_calismaz(app, mesajlar, monkeypatch):
-    from PyQt6.QtCore import QPoint
+    from PySide6.QtCore import QPoint
     p = _olusmus_kp(mesajlar)
     oge = _satir_ogesi(p, "Et kalınlığı")
     _uygulanmaz_yap(p, "et_kalinligi")
@@ -983,7 +990,7 @@ def test_kd_o2b_tasinan_cakisma_cevabi_kaydedilir(app, mesajlar, monkeypatch):
 def test_kalem_tablosu_hucre_duzenleyicisinde_yazi_kesilmez(app, sayfa):
     """Sayı hücresine yazarken yazı kesiliyordu: hücre düzenleyicisi (QLineEdit) temanın form
     dolgusunu (8px 13px) alıyor, 40 px'lik dar hücrede yazıya yer kalmıyordu."""
-    from PyQt6.QtWidgets import QLineEdit, QStyle, QStyleOptionFrame
+    from PySide6.QtWidgets import QLineEdit, QStyle, QStyleOptionFrame
     from app.itp_page import C_T
     import app.theme as theme
     app.setStyleSheet(theme.build_stylesheet())
@@ -1003,7 +1010,7 @@ def test_kalem_tablosu_hucre_duzenleyicisinde_yazi_kesilmez(app, sayfa):
 
 
 # --- kaplama kalınlığı mm olarak (kullanıcı kararı 2026-11-11) -------------------
-def _pe_satiri(sayfa, D="406.4", t="8.7"):
+def _pe_satiri(sayfa, D="406,4", t="8,7"):
     sayfa.table.item(0, C_D).setText(D)
     sayfa.table.item(0, modul.C_T).setText(t)
     sayfa.table.item(0, modul.C_BOY).setText("12")
@@ -1020,33 +1027,35 @@ def _sinif1(D, t, sinif="A"):
 
 def test_kalinlik_hucresi_standart_minimumu_gosterir_ve_guncellenir(sayfa):
     """Hücre Tablo 2 sınıf 1 değerini mm olarak gösterir; çap / et / sınıf değişince güncellenir."""
-    assert sayfa.table.horizontalHeaderItem(modul.C_KALINLIK).text() == "Kaplama Kalınlığı (mm)"
+    # Plan 7 G10 (kod partisi G): epoksi kalemi µm kat girer
+    assert sayfa.table.horizontalHeaderItem(modul.C_KALINLIK).text() == \
+        "Kaplama Kalınlığı (mm · epoksi µm)"
     assert sayfa.table.cellWidget(0, modul.C_KALINLIK) is None       # artık sınıf listesi değil
     _pe_satiri(sayfa)
     it = lambda: sayfa.table.item(0, modul.C_KALINLIK)
     sinif = sayfa.table.cellWidget(0, C_SINIF).currentData()
-    assert float(it().text()) == _sinif1(406.4, 8.7, sinif)
-    sayfa.table.item(0, C_D).setText("1219.2")
-    sayfa.table.item(0, modul.C_T).setText("14.3")
-    assert float(it().text()) == _sinif1(1219.2, 14.3, sinif) != _sinif1(406.4, 8.7, sinif)
+    assert sayi_oku(it().text()) == _sinif1(406.4, 8.7, sinif)
+    sayfa.table.item(0, C_D).setText("1219,2")
+    sayfa.table.item(0, modul.C_T).setText("14,3")
+    assert sayi_oku(it().text()) == _sinif1(1219.2, 14.3, sinif) != _sinif1(406.4, 8.7, sinif)
     k = sayfa.kalemleri_oku()[0]
     assert (k.kaplama_kalinligi, k.kalinlik_sinifi) == (_sinif1(1219.2, 14.3, sinif), None)
 
 
 def test_kalinlik_hucresine_yazilan_deger_korunur_silinince_standarda_doner(sayfa):
     _pe_satiri(sayfa).setText("3,2")
-    sayfa.table.item(0, C_D).setText("1219.2")            # elle girilen değer ezilmez
+    sayfa.table.item(0, C_D).setText("1219,2")            # elle girilen değer ezilmez
     assert sayfa.table.item(0, modul.C_KALINLIK).text() == "3,2"
     assert sayfa.kalemleri_oku()[0].kaplama_kalinligi == 3.2
     sayfa.table.item(0, modul.C_KALINLIK).setText("")
-    assert float(sayfa.table.item(0, modul.C_KALINLIK).text()) == _sinif1(1219.2, 8.7)
+    assert sayi_oku(sayfa.table.item(0, modul.C_KALINLIK).text()) == _sinif1(1219.2, 8.7)
     sayfa.table.item(0, modul.C_KALINLIK).setText("abc")
     with pytest.raises(ValueError, match="kaplama kalınlığı"):
         sayfa.kalemleri_oku()
 
 
 def test_kalinlik_durum_gidis_donus_ve_eski_kayit(app, sayfa):
-    _pe_satiri(sayfa).setText("3.2")
+    _pe_satiri(sayfa).setText("3,2")
     yeni = ITPPage(mesaj=lambda *a: None, firma=firma_ayar)
     yeni.durumu_yukle(sayfa.durum())
     assert yeni.kalemleri_oku() == sayfa.kalemleri_oku()
@@ -1058,19 +1067,20 @@ def test_kalinlik_durum_gidis_donus_ve_eski_kayit(app, sayfa):
     from app.itp import kaplama as KAPL
     from app.itp.hesap import pm
     mm = KAPL.min_kalinlik(eski.kaplama_sinifi, 2, pm(eski.D, eski.t)).deger
-    assert float(yeni.table.item(0, modul.C_KALINLIK).text()) == mm
+    assert sayi_oku(yeni.table.item(0, modul.C_KALINLIK).text()) == mm
     assert yeni.kalemleri_oku()[0].kaplama_kalinligi == mm
 
 
 def test_standart_altindaki_kalinlikta_uyarir_ama_olusturur(sayfa, mesajlar):
     sayfa.cmb_sablon.setCurrentIndex(sayfa.cmb_sablon.findData("kp_kaplama"))
     alt = _sinif1(406.4, 8.7)
-    _pe_satiri(sayfa).setText(format(alt - 0.3, "g"))
+    _pe_satiri(sayfa).setText(sayi_yaz(alt - 0.3))
     assert sayfa.olustur() is not None
-    assert mesajlar[-1][0] == "bilgi" and "sınıf 1" in mesajlar[-1][2]
+    # Plan 7 G10 (kod partisi G): genel metin, kalem satırında standardın atfı
+    assert mesajlar[-1][0] == "bilgi" and "ISO 21809-1 Tablo 2" in mesajlar[-1][2]
     assert format(alt, "g").replace(".", ",") in mesajlar[-1][2]   # TR arayüz: virgül
     mesajlar.clear()
-    sayfa.table.item(0, modul.C_KALINLIK).setText(format(alt + 1, "g"))
+    sayfa.table.item(0, modul.C_KALINLIK).setText(sayi_yaz(alt + 1))
     assert sayfa.olustur() is not None and not mesajlar
 
 
@@ -1078,7 +1088,7 @@ def test_standart_altindaki_kalinlikta_uyarir_ama_olusturur(sayfa, mesajlar):
 def _supheli_sayfa(mesajlar, kayitlar=None):
     from app.itp_page import C_T
     p = _kayitli_sayfa(mesajlar, kayitlar or {})
-    p.table.item(0, C_D).setText("114.3")
+    p.table.item(0, C_D).setText("114,3")
     p.table.item(0, C_T).setText("8")
     return p
 
@@ -1160,7 +1170,7 @@ def test_vk2b_t_degisince_yeniden_sorulur(app, mesajlar):
     sorular = []
     p._mandrel_sor = lambda s: sorular.append(s) or ("anlasma", None)
     p.olustur()
-    p.table.item(0, C_T).setText("8.5")
+    p.table.item(0, C_T).setText("8,5")
     p.olustur()
     assert len(sorular) == 2 and len(p.siparis_ozel) == 2
 
@@ -1217,17 +1227,114 @@ def test_kalinlik_uyarisinda_ondalik_ayraci_arayuz_diline_uyar(sayfa, mesajlar):
     from app import dil
     sayfa.cmb_sablon.setCurrentIndex(sayfa.cmb_sablon.findData("kp_kaplama"))
     alt = _sinif1(406.4, 8.7)
-    _pe_satiri(sayfa).setText("0.5")
+    _pe_satiri(sayfa).setText("0,5")
     assert sayfa.olustur() is not None
     assert "0,5 mm" in mesajlar[-1][2] and "0.5 mm" not in mesajlar[-1][2]
     assert f"{alt:g}".replace(".", ",") + " mm" in mesajlar[-1][2]
     mesajlar.clear()
-    dil.ayarla("en")
+    q = _dil_gecisi(sayfa, "en", mesajlar)     # TR hücreler ("406,4", "0,5") EN yazıma çevrilir
     try:
-        assert sayfa.olustur() is not None
+        assert q.table.item(0, modul.C_KALINLIK).text() == "0.5"
+        assert q.olustur() is not None
     finally:
         dil.ayarla("tr")
     assert "0.5 mm" in mesajlar[-1][2]
+
+
+def _dil_gecisi(sayfa, yeni, mesajlar=None):
+    """main_window.toggle_dil sırası: dil.ayarla(yeni) → durum() → sayfa yeniden kurulur →
+    durumu_yukle (çağıran dili geri alır)."""
+    from app import dil
+    dil.ayarla(yeni)
+    d = sayfa.durum()
+    q = ITPPage(mesaj=lambda tur, b, m: (mesajlar if mesajlar is not None else []).append((tur, b, m)),
+                firma=firma_ayar)
+    q.durumu_yukle(d)
+    return q
+
+
+def _sayi_satiri(p, D, t, boy, miktar, kalinlik):
+    p.table.item(0, C_D).setText(D)
+    p.table.item(0, modul.C_T).setText(t)
+    p.table.item(0, modul.C_BOY).setText(boy)
+    p.table.item(0, modul.C_MIKTAR).setText(miktar)
+    p.table.cellWidget(0, C_KAPLAMA).setCurrentText("3LPE")
+    p.table.item(0, modul.C_KALINLIK).setText(kalinlik)
+
+
+def test_dil_gecisinde_sayi_metni_yazildigi_dille_okunur_tr_en(app):
+    """Bağımsız inceleme YÜKSEK-1: TR "7,925" / "12.000" EN'e geçişte 7925 / 12 okunmaz; hücreler
+    yeni dilin yazımına çevrilir, değer aynı kalır."""
+    from app import dil
+    p = ITPPage(mesaj=lambda *a: None, firma=firma_ayar)
+    _sayi_satiri(p, "323,9", "7,925", "12", "12.000", "1,5")
+    try:
+        q = _dil_gecisi(p, "en")
+        assert [q.table.item(0, c).text() for c in (C_D, modul.C_T, modul.C_MIKTAR, modul.C_KALINLIK)] \
+            == ["323.9", "7.925", "12000", "1.5"]
+        k = q.kalemleri_oku()[0]
+    finally:
+        dil.ayarla("tr")
+    assert (k.D, k.t, k.boy_m, k.miktar_m, k.kaplama_kalinligi) == (323.9, 7.925, 12, 12000, 1.5)
+
+
+def test_dil_gecisinde_sayi_metni_yazildigi_dille_okunur_en_tr(app):
+    from app import dil
+    dil.ayarla("en")
+    try:
+        p = ITPPage(mesaj=lambda *a: None, firma=firma_ayar)
+        _sayi_satiri(p, "323.9", "7.925", "12", "12,000", "1.5")
+    finally:
+        dil.ayarla("tr")
+    q = _dil_gecisi(p, "tr")
+    assert [q.table.item(0, c).text() for c in (C_D, modul.C_T, modul.C_MIKTAR, modul.C_KALINLIK)] \
+        == ["323,9", "7,925", "12000", "1,5"]
+    k = q.kalemleri_oku()[0]
+    assert (k.D, k.t, k.boy_m, k.miktar_m, k.kaplama_kalinligi) == (323.9, 7.925, 12, 12000, 1.5)
+
+
+def test_dil_gecisinde_okunamayan_sayi_ham_kalir(app):
+    """Okunamayan yazım çevrilmez (kullanıcı hatayı görür); aynı dile yeniden kurulumda metin aynen kalır."""
+    from app import dil
+    p = ITPPage(mesaj=lambda *a: None, firma=firma_ayar)
+    _sayi_satiri(p, "abc", "1,5", "12", "", "1,5")
+    try:
+        q = _dil_gecisi(p, "en")
+        assert [q.table.item(0, c).text() for c in (C_D, modul.C_T, modul.C_MIKTAR)] == ["abc", "1.5", ""]
+    finally:
+        dil.ayarla("tr")
+    r = _dil_gecisi(p, "tr")                   # tema geçişi (dil aynı): kullanıcının yazımı korunur
+    assert r.table.item(0, modul.C_KALINLIK).text() == "1,5"
+
+
+def test_dil_gecisinde_eski_dilde_okunamayan_yeni_dilde_gecerli_metin_isaretlenir(app):
+    """Yeniden inceleme DÜŞÜK-1: TR'de okunamayan "1.5" / "0.500" EN'de geçerli (1,5 / 0,5) — sessizce
+    kabul edilmez: hücre işaretlenir, Oluştur / kaydet kullanıcı düzeltene kadar reddeder; işaret ikinci
+    geçişte de taşınır."""
+    from app import dil
+    p = ITPPage(mesaj=lambda *a: None, firma=firma_ayar)
+    _sayi_satiri(p, "323,9", "1.5", "12", "0.500", "1,5")
+    try:
+        q = _dil_gecisi(p, "en")
+        it = q.table.item(0, modul.C_T)
+        assert it.text() == "1.5" and re.search("okunamadı|could not be read", it.toolTip(), re.I)
+        with pytest.raises(ValueError, match="(?i)okunamadı|could not be read"):
+            q.kalemleri_oku()
+        r = _dil_gecisi(q, "tr")                 # işaret taşınır, metin çevrilmez
+        assert r.table.item(0, modul.C_T).text() == "1.5"
+        assert r.table.item(0, modul.C_D).text() == "323,9"
+        with pytest.raises(ValueError, match="(?i)okunamadı|could not be read"):
+            r.kalemleri_oku()
+        dil.ayarla("en")
+        q.table.item(0, modul.C_T).setText("1.6")     # kullanıcı düzeltti: işaret kalkar
+        assert q.table.item(0, modul.C_T).toolTip() == ""
+        with pytest.raises(ValueError, match="miktar"):
+            q.kalemleri_oku()                          # öbür işaretli hücre (miktar) hâlâ reddedilir
+        q.table.item(0, modul.C_MIKTAR).setText("500")
+        k = q.kalemleri_oku()[0]
+    finally:
+        dil.ayarla("tr")
+    assert (k.t, k.miktar_m) == (1.6, 500)
 
 
 # ── G4: müşteri listeden seçilir (2026-11-17) ──
@@ -1369,7 +1476,7 @@ def test_v_m_6_firma_adi_yoksa_musteri_bos_durum_satirinda_ayarlarda_tanimli_deg
 def test_v_m_6_ornek_siparis_musteri_adi_koda_sabit_degil(app, mesajlar):
     """Başka firma adı → başka müşteri; örnek dosyadaki kurgusal ad hiç kullanılmaz."""
     p = _fpage(mesajlar, {2: _kart("DENEME TİCARET A.Ş.")}, firma_adi="Deneme Ticaret A.Ş.")
-    p.ornek_yukle("kurum_c")
+    p.ornek_yukle("ornek")
     assert p.musteri_id == 2 and ORNEK_AD not in p.alanlar["musteri"].text()
 
 
@@ -1383,8 +1490,77 @@ def test_v_m_6_serbest_metin_kipinde_firma_adi_yazilir_yoksa_bos_ve_not(app, mes
 
 
 def _sartnameli(**kw):
-    sart = {10: _sartname([_madde("m1", "et_kalinligi", "Boru şartı")], ad="Boru Şartı", rev_sira=1)}
+    # 2026-12-07: varsayılan öneri yalnız müşterinin (kart 1) şartnamelerinden
+    sart = {10: _sartname([_madde("m1", "et_kalinligi", "Boru şartı")], ad="Boru Şartı", rev_sira=1,
+                          musteri_id=1)}
     return sart, _kart(ORNEK_AD, [{"kurum": "KURUM", "ad": "Boru Şartı"}], **kw)
+
+
+# ── 2026-12-07 (V-5c4c-10): şartname tek müşteriye aittir ──
+def _uc_musterili():
+    """10: kart 1'in, 11: kart 2'nin, 12: müşterisiz şartname."""
+    m = [_madde("m1", "et_kalinligi", "Boru şartı")]
+    return {10: _sartname(m, ad="Bir", musteri_id=1), 11: _sartname(m, ad="İki", musteri_id=2),
+            12: _sartname(m, ad="Bağsız")}
+
+
+def test_musteri_yalniz_kendi_sartnameleri_secime_sunulur(app, mesajlar):
+    p = _mpage(mesajlar, {1: _kart(ORNEK_AD), 2: _kart("BAŞKA A.Ş.")}, _uc_musterili())
+    _sec_musteri(p, 1)
+    gorulen = []
+    p._sartname_sec = lambda satirlar, mevcut: gorulen.append([s["id"] for s in satirlar])
+    p.sartname_sec()
+    assert gorulen == [[10]]
+
+
+def test_musteri_secilmeden_sartname_secilemez(app, mesajlar):
+    p = _mpage(mesajlar, {1: _kart(ORNEK_AD)}, _uc_musterili())
+    acildi = []
+    p._sartname_sec = lambda satirlar, mevcut: acildi.append(1)
+    p.sartname_sec()
+    assert acildi == [] and mesajlar[-1][0] == "bilgi" and "Önce müşteriyi seçin" in mesajlar[-1][2]
+
+
+def test_baska_musterinin_sartnamesi_secilirse_hata_pencere_yeniden(app, mesajlar):
+    p = _mpage(mesajlar, {1: _kart(ORNEK_AD), 2: _kart("BAŞKA A.Ş.")}, _uc_musterili())
+    _sec_musteri(p, 1)
+    cevaplar = [([{"id": 11, "gruplar": []}], False), None]
+    p._sartname_sec = lambda satirlar, mevcut: cevaplar.pop(0)
+    p.sartname_sec()
+    assert cevaplar == [] and p.secim == []
+    assert mesajlar[-1][0] == "hata" and "müşterisine ait olmayan" in mesajlar[-1][2]
+    assert "İki" in mesajlar[-1][2]
+
+
+def test_kayitli_yabanci_secim_okunur_uyarilir_penceresinde_isaretli(app, mesajlar, monkeypatch):
+    """Önceki kurala göre kaydedilmiş başka müşterinin / müşterisiz seçimi: kayıt açılır, uyarı
+    verilir; seçim penceresinde ⚠ ile işaretli (kaldırılabilir)."""
+    from app.itp_page import SartnameSecDialog
+    p = _mpage(mesajlar, {1: _kart(ORNEK_AD)}, _uc_musterili())
+    secim = [{"id": 11, "gruplar": []}, {"id": 10, "gruplar": []}, {"id": 12, "gruplar": []}]
+    p.kaydi_yukle(dict(_taslak(1, ORNEK_AD), sartnameler=secim))
+    assert p.secim == secim
+    hatalar = [m for m in mesajlar if m[0] == "hata"]
+    assert len(hatalar) == 1
+    assert "KURUM / İki Rev.1; KURUM / Bağsız Rev.1." in hatalar[0][2] and "Bir" not in hatalar[0][2]
+    gorulen = []
+
+    def exec_(d):
+        gorulen.extend(d.agac.topLevelItem(i).text(0) for i in range(d.agac.topLevelItemCount()))
+        return 0
+    monkeypatch.setattr(SartnameSecDialog, "exec", exec_)
+    p.sartname_sec()
+    assert gorulen[0].startswith("Bir")
+    assert gorulen[1:] == ["⚠ İki Rev. 1 (bu siparişin müşterisine ait değil; kaldırın)",
+                           "⚠ Bağsız Rev. 1 (bu siparişin müşterisine ait değil; kaldırın)"]
+
+
+def test_kilitli_kayitta_yabanci_secim_uyarisi_yok(app, mesajlar):
+    p = _mpage(mesajlar, {1: _kart(ORNEK_AD)}, _uc_musterili())
+    v = dict(_R.onayla(_taslak(1, ORNEK_AD), "05.11.2026", "", "kullanıcı", FIRMA, {}),
+             sartnameler=[{"id": 11, "gruplar": []}])     # eski kurala göre onaylanmış seçim
+    p.kaydi_yukle(v)
+    assert [m for m in mesajlar if m[0] == "hata"] == []
 
 
 def test_g4_varsayilan_sartname_onerisi_evet(app, mesajlar):
@@ -1548,7 +1724,7 @@ def _aktarim_sayfasi(mesajlar, kartlar, aktarilan, tmp_path, monkeypatch):
     monkeypatch.setattr(modul.QFileDialog, "getSaveFileName", lambda *a, **k: (str(yol), ""))
     p = ITPPage(mesaj=lambda tur, b, m: mesajlar.append((tur, b, m)) or (True if tur == "soru" else None),
                 firma=firma_ayar, musteriler=lambda: kartlar, on_kaydet=lambda g: True,
-                on_aktarim=lambda d: aktarilan.append(d))
+                on_aktarim=lambda d, a: aktarilan.append(d) or True)
     p.ornek_yukle("kurum_as")
     _sec_musteri(p, 1)
     assert p.olustur() is not None
@@ -1842,3 +2018,396 @@ def test_bo1_tazeleme_olusturulmus_dokumani_bozmaz(app, mesajlar):
     q = _mpage(mesajlar, kartlar)
     q.durumu_yukle(d)
     assert q.dokuman is not None and q.btn_excel.isEnabled()
+
+
+def test_sablon_secenekleri_sabit_sira_ve_ad():
+    """Doğrulama DÜŞÜK-3: görünen adlar olustur.SABLON_GORUNEN'e taşındı; masaüstü listesi aynı kalmalı."""
+    assert SABLON_SECENEKLERI == (("ITP (EN)", "itp_en"), ("Kalite Planı – çıplak boru (TR)", "kp_ciplak"),
+                                  ("Kalite Planı – kaplama (TR)", "kp_kaplama"))
+
+
+# ── Plan 5c-4b: sayısal çakışma sorusu (asgari pencere; ayrıntılısı 5c-4c) ──
+def _sayisal_madde(id_, eksi, kaynak="Md. 5.2"):
+    return {"id": id_, "kontrol": "et_kalinligi", "grup": "", "kaynak": kaynak, "tur": "sayisal",
+            "kriter": "et", "birim": "mm", "eksi": eksi}
+
+
+def _iki_sayisal(mesajlar):
+    k = {1: _sartname([_sayisal_madde("a", 0.1)]),
+         2: _sartname([_sayisal_madde("b", 0.04, "Md. 3")], ad="İkinci")}
+    p = _kayitli_sayfa(mesajlar, k)
+    _sec(p, [{"id": 1, "gruplar": []}, {"id": 2, "gruplar": []}])
+    return p
+
+
+def test_5c4b_sayisal_cakisma_cevabi_siparise_yazilir(app, mesajlar):
+    p = _iki_sayisal(mesajlar)
+    sorular = []
+    p._sayisal_sor = lambda s: sorular.append(s) or s.varsayilan
+    d = p.olustur()
+    assert d is not None and len(sorular) == 1 and sorular[0].varsayilan == 1   # sıkı olan
+    assert p.siparis_ozel[0]["deger"] == {"madde": [2, "b"]} and p.degisti
+    oge = next(o for o in _agac_ogeleri(p) if o.text(1) == "Et kalınlığı")
+    assert oge.text(0).startswith("✔") and "Ş.5 Md. 3" in oge.toolTip(1)
+    p._sayisal_sor = lambda s: pytest.fail("cevaplanmış soru yeniden soruldu")
+    assert p.olustur() is not None
+
+
+def test_5c4b_sayisal_cakisma_vazgecilirse_dokuman_yok(app, mesajlar):
+    p = _iki_sayisal(mesajlar)
+    p._sayisal_sor = lambda s: None
+    assert p.olustur() is None and p.dokuman is None and p.siparis_ozel == []
+    assert mesajlar[-1][0] == "hata"
+
+
+# ── Plan 5c-4c: sayısal çakışma penceresi sayfaya bağlandı; önizleme notları ──
+def test_5c4c_kendi_degerim_cevabi_siparise_yazilir(app, mesajlar):
+    p = _iki_sayisal(mesajlar)
+    sorular = []
+    p._sayisal_sor = lambda s: sorular.append(s) or {"eksi": 0.05, "birim": "mm"}
+    d = p.olustur()
+    assert d is not None and len(sorular) == 1
+    o = p.siparis_ozel[0]
+    assert o["deger"] == {"eksi": 0.05, "birim": "mm"} and o["madde"] is None and p.degisti
+    assert o["kalem"]["D"] > 0 and o["kalem"]["grade"]
+    assert any("sipariş kararı geçerli" in n.metin for n in d.notlar)
+    oge = next(o for o in _agac_ogeleri(p) if o.text(1) == "Et kalınlığı")
+    assert "Sipariş kararı" in oge.toolTip(1)
+    p._sayisal_sor = lambda s: pytest.fail("cevaplanmış soru yeniden soruldu")
+    assert p.olustur() is not None
+
+
+def test_5c4c_gercek_pencere_aday_ya_da_kendi_deger_dondurur(app, mesajlar, monkeypatch):
+    p = _iki_sayisal(mesajlar)
+    sorular = []
+    p._sayisal_sor = lambda s: sorular.append(s) or s.varsayilan
+    assert p.olustur() is not None
+    del p._sayisal_sor                                  # gerçek yöntem
+    soru = sorular[0]
+    monkeypatch.setattr(modul.SayisalCakismaDialog, "exec", lambda self: (self._tamam(), 1)[1])
+    assert p._sayisal_sor(soru) == soru.varsayilan == 1
+
+    def kendi(self):
+        self.rad_kendi.setChecked(True)
+        self.ed_eksi.setText("0,05")
+        self._tamam()
+        return 1
+    monkeypatch.setattr(modul.SayisalCakismaDialog, "exec", kendi)
+    assert p._sayisal_sor(soru) == {"eksi": 0.05, "birim": "mm"}
+    monkeypatch.setattr(modul.SayisalCakismaDialog, "exec", lambda self: 0)
+    assert p._sayisal_sor(soru) is None
+
+
+def test_5c4c_notlar_dugumu_aralik_disi(app, mesajlar):
+    m = dict(_sayisal_madde("a", 0.1), et_aralik=[200.0, 300.0])
+    p = _kayitli_sayfa(mesajlar, {1: _sartname([m])})
+    _sec(p, [{"id": 1, "gruplar": []}])
+    assert p.olustur() is not None
+    notlar = [o for o in _agac_ogeleri(p) if o.text(1) == "aralık dışı"]
+    assert len(notlar) == 1 and "Md. 5.2" in notlar[0].text(2)
+
+
+# ── 3rd Party / müşteri denetim kodu (spec 2026-12-01 §5) ──
+def _olusmus_itp(mesajlar):
+    p = ITPPage(mesaj=lambda tur, b, m: mesajlar.append((tur, b, m)) or True, firma=firma_ayar)
+    p.ornek_yukle("ornek")
+    p.cmb_sablon.setCurrentIndex(p.cmb_sablon.findData("itp_en"))
+    p.olustur()
+    return p
+
+
+def test_3p_duzeltme_sutunlari_kpde_musteri_yok():
+    from app.itp_page import DUZELTME_SUTUNLARI, duzeltme_sutunlari
+    assert DUZELTME_SUTUNLARI[-2:] == ("denetim_ucuncu", "denetim_musteri")
+    assert "karakteristik" not in DUZELTME_SUTUNLARI
+    assert duzeltme_sutunlari("ITP") == DUZELTME_SUTUNLARI
+    assert "denetim_musteri" not in duzeltme_sutunlari("KP")
+    assert "denetim_ucuncu" in duzeltme_sutunlari("KP")
+
+
+def test_3p_itp_ucuncu_taraf_kaydedilir_ve_agacta_gorunur(app, mesajlar):
+    p = _olusmus_itp(mesajlar)
+    s = _satirlar(p.dokuman, "et_kalinligi")[0]
+    p.tree.setCurrentItem(_satir_ogesi(p, s.karakteristik))
+    p._duzelt_sor = lambda satir, mevcut: ("denetim_ucuncu", "W/R")
+    p.hucre_duzelt()
+    o = p.siparis_ozel[-1]
+    assert (o["sutun"], o["metin"], o["satir"], o["sira"]) == (
+        "denetim_ucuncu", {"tr": "W/R", "en": "W/R"}, s.karakteristik, 0)
+    yeni = _satirlar(p.dokuman, "et_kalinligi")[0]
+    assert yeni.denetim.ucuncu_taraf == "W/R"
+    assert _satir_ogesi(p, s.karakteristik).text(3) == f"{s.denetim.firma} · W/R · —"
+
+
+def test_3p_kp_agacta_yalniz_ucuncu_taraf(app, mesajlar):
+    p = _olusmus_kp(mesajlar)
+    p.tree.setCurrentItem(_satir_ogesi(p, "Et kalınlığı"))
+    gorulen = []
+    p._duzelt_sor = lambda satir, mevcut: gorulen.append(mevcut) or ("denetim_ucuncu", "H")
+    p.hucre_duzelt()
+    assert _satir_ogesi(p, "Et kalınlığı").text(3) == "H"
+    p.tree.setCurrentItem(_satir_ogesi(p, "Et kalınlığı"))   # önizleme yenilenince seçim kalkar
+    p._duzelt_sor = lambda satir, mevcut: gorulen.append(mevcut) or ("denetim_ucuncu", None)
+    p.hucre_duzelt()
+    assert gorulen[1] == {"denetim_ucuncu": "H"}
+    assert _satir_ogesi(p, "Et kalınlığı").text(3) == ""
+    assert not any(o["sutun"] == "denetim_ucuncu" for o in p.siparis_ozel)
+
+
+def test_3p_pencere_kodu_normaller_gecersizi_reddeder(app, mesajlar):
+    from app.itp_page import HucreDuzeltDialog, duzeltme_sutunlari
+    p = _olusmus_itp(mesajlar)
+    satir = _satirlar(p.dokuman, "et_kalinligi")[0]
+    d = HucreDuzeltDialog(satir, {}, None, duzeltme_sutunlari("ITP"))
+    assert d.lbl_kod.isHidden()                            # ilk sütun kabul
+    d.cmb_sutun.setCurrentIndex(d.cmb_sutun.findData("denetim_ucuncu"))
+    assert not d.lbl_kod.isHidden() and "SW" in d.lbl_kod.text()
+    d.ed_metin.setPlainText("M")
+    d._tamam()
+    assert d.sonuc is None and "M" in d.lbl_uyari.text()
+    d.ed_metin.setPlainText("r/w")
+    d._tamam()
+    assert d.sonuc == ("denetim_ucuncu", "W/R")
+
+
+def test_3p_pencere_ayni_kod_yazilmaz(app, mesajlar):
+    from app.itp_page import HucreDuzeltDialog, duzeltme_sutunlari
+    p = _olusmus_itp(mesajlar)
+    satir = _satirlar(p.dokuman, "et_kalinligi")[0]
+    d = HucreDuzeltDialog(satir, {"denetim_ucuncu": "W/R"}, None, duzeltme_sutunlari("ITP"))
+    d.cmb_sutun.setCurrentIndex(d.cmb_sutun.findData("denetim_ucuncu"))
+    d.ed_metin.setPlainText("w, r")                        # normallenince aynı
+    d._tamam()
+    assert d.sonuc is None and d.result() == 0
+
+
+def test_3p_kp_penceresinde_musteri_secenegi_yok(app, mesajlar):
+    from app.itp_page import HucreDuzeltDialog, duzeltme_sutunlari
+    p = _olusmus_kp(mesajlar)
+    d = HucreDuzeltDialog(_satirlar(p.dokuman, "et_kalinligi")[0], {}, None, duzeltme_sutunlari("KP"))
+    assert d.cmb_sutun.findData("denetim_musteri") == -1
+    assert d.cmb_sutun.findData("denetim_ucuncu") >= 0
+
+
+def test_3p_agac_dort_sutun(app, mesajlar):
+    p = _olusmus_itp(mesajlar)
+    assert p.tree.columnCount() == 4
+    assert p.tree.headerItem().text(3) == "Denetim"
+
+
+# ── kod partisi H: sipariş geneli denetim kodu, KP'de iki sütun (V-3P-1 d, V-3P-6) ──
+def test_3p_kp_duzeltme_sutunlari_isaretliyse_musteri_de_var():
+    from app.itp_page import duzeltme_sutunlari
+    assert "denetim_musteri" not in duzeltme_sutunlari("KP")
+    assert "denetim_musteri" in duzeltme_sutunlari("KP", True)
+    assert duzeltme_sutunlari("ITP", False) == duzeltme_sutunlari("ITP", True)
+
+
+def test_3p_ayar_penceresi_itp_iki_alan_normaller(app):
+    from app.itp_page import DenetimAyarDialog
+    d = DenetimAyarDialog("ITP", ("", "", False))
+    assert d.chk_kp.isHidden() and d.ed_ucuncu.isEnabled() and d.ed_musteri.isEnabled()
+    d.ed_ucuncu.setText("r/w")
+    d.ed_musteri.setText("h")
+    d._tamam()
+    assert d.sonuc == ("W/R", "H", False)
+
+
+def test_3p_ayar_penceresi_gecersiz_kod_reddedilir(app):
+    from app.itp_page import DenetimAyarDialog
+    d = DenetimAyarDialog("ITP", ("", "", False))
+    d.ed_ucuncu.setText("M")
+    d._tamam()
+    assert d.sonuc is None and "M" in d.lbl_uyari.text()
+
+
+def test_3p_ayar_penceresi_kp_kutu_isaretlenmeden_alanlar_kapali(app):
+    from app.itp_page import DenetimAyarDialog
+    d = DenetimAyarDialog("KP", ("", "", False))
+    assert not d.chk_kp.isHidden() and not d.ed_ucuncu.isEnabled() and not d.ed_musteri.isEnabled()
+    d.chk_kp.setChecked(True)
+    assert d.ed_ucuncu.isEnabled() and d.ed_musteri.isEnabled()
+    d.ed_ucuncu.setText("w")
+    d._tamam()
+    assert d.sonuc == ("W", "", True)
+    d2 = DenetimAyarDialog("KP", ("W", "H", True))
+    d2._onay = lambda metin: True                  # dolu kodlarda onay sorulur (inceleme DÜŞÜK-1)
+    d2.chk_kp.setChecked(False)
+    d2._tamam()
+    assert d2.sonuc == ("", "", False)
+
+
+def test_3p_sayfa_itp_varsayilan_kodu_tum_satirlara_ve_agaca(app, mesajlar):
+    from app.itp import denetim_kodu as DK
+    p = _olusmus_itp(mesajlar)
+    p._denetim_ayar_sor = lambda format, mevcut: ("W/R", "H", False)
+    p.denetim_ayar_duzenle()
+    assert DK.ayar_oku(p.siparis_ozel) == ("W/R", "H", False)
+    s = _satirlar(p.dokuman, "et_kalinligi")[0]
+    assert _satir_ogesi(p, s.karakteristik).text(3) == f"{s.denetim.firma} · W/R · H"
+    # satır istisnası varsayılanı yalnız o satırda ezer
+    p.tree.setCurrentItem(_satir_ogesi(p, s.karakteristik))
+    p._duzelt_sor = lambda satir, mevcut: ("denetim_ucuncu", "R")
+    p.hucre_duzelt()
+    assert _satir_ogesi(p, s.karakteristik).text(3) == f"{s.denetim.firma} · R · H"
+    diger = _satirlar(p.dokuman, "ovalite")[0]
+    assert _satir_ogesi(p, diger.karakteristik).text(3) == f"{diger.denetim.firma} · W/R · H"
+
+
+def test_3p_sayfa_ayar_kaldirilinca_girdi_silinir(app, mesajlar):
+    from app.itp import denetim_kodu as DK
+    p = _olusmus_itp(mesajlar)
+    p._denetim_ayar_sor = lambda format, mevcut: ("W", "", False)
+    p.denetim_ayar_duzenle()
+    gorulen = []
+    p._denetim_ayar_sor = lambda format, mevcut: gorulen.append(mevcut) or ("", "", False)
+    p.denetim_ayar_duzenle()
+    assert gorulen == [("W", "", False)]
+    assert DK.ayar_oku(p.siparis_ozel) is None
+
+
+def test_3p_sayfa_kp_sutunlar_eklenince_agac_ve_pencere(app, mesajlar):
+    p = _olusmus_kp(mesajlar)
+    gorulen = []
+    p._denetim_ayar_sor = lambda format, mevcut: gorulen.append(format) or ("W", "H", True)
+    p.denetim_ayar_duzenle()
+    assert gorulen == ["KP"] and p.dokuman.kp_denetim_sutunlari
+    assert _satir_ogesi(p, "Et kalınlığı").text(3) == "W · H"
+    p.tree.setCurrentItem(_satir_ogesi(p, "Et kalınlığı"))
+    secenekler = []
+    p._duzelt_sor = lambda satir, mevcut: secenekler.append(mevcut) or ("denetim_musteri", "R")
+    p.hucre_duzelt()
+    assert _satir_ogesi(p, "Et kalınlığı").text(3) == "W · R"
+
+
+def test_3p_sayfa_kp_pencere_sutunlari_isarete_gore(app, mesajlar, monkeypatch):
+    import app.itp_page as modul
+    p = _olusmus_kp(mesajlar)
+    p._denetim_ayar_sor = lambda format, mevcut: ("", "", True)
+    p.denetim_ayar_duzenle()
+    gorulen = []
+    class Sahte(modul.HucreDuzeltDialog):
+        def exec(self):
+            gorulen.append([self.cmb_sutun.itemData(i) for i in range(self.cmb_sutun.count())])
+            return 0
+    monkeypatch.setattr(modul, "HucreDuzeltDialog", Sahte)
+    p.tree.setCurrentItem(_satir_ogesi(p, "Et kalınlığı"))
+    p.hucre_duzelt()
+    assert "denetim_musteri" in gorulen[0] and "denetim_ucuncu" in gorulen[0]
+
+
+def test_3p_sayfa_denetim_dugmesi_salt_okunurda_gizli(app, mesajlar):
+    p = ITPPage(mesaj=lambda tur, b, m: mesajlar.append((tur, b, m)) or True, firma=firma_ayar)
+    p.salt_okunur = True
+    p._denetim_ayar_sor = lambda format, mevcut: pytest.fail("pencere açılmamalı")
+    p.denetim_ayar_duzenle()
+
+
+def test_3p_ayar_penceresi_itp_kp_isaretini_korur(app):
+    from app.itp_page import DenetimAyarDialog
+    d = DenetimAyarDialog("ITP", ("", "", True))
+    d.ed_ucuncu.setText("W")
+    d._tamam()
+    assert d.sonuc == ("W", "", True)
+
+
+def test_3p_ayar_penceresi_kp_isaret_kaldirma_dolu_kodlarda_onay_ister(app):
+    from app.itp_page import DenetimAyarDialog
+    sorulan = []
+    d = DenetimAyarDialog("KP", ("W", "H", True))
+    d._onay = lambda metin: sorulan.append(metin) or False
+    d.chk_kp.setChecked(False)
+    d._tamam()
+    assert len(sorulan) == 1 and d.sonuc is None          # Hayır: pencere açık, hiçbir şey silinmedi
+    d._onay = lambda metin: True
+    d._tamam()
+    assert d.sonuc == ("", "", False)
+    d2 = DenetimAyarDialog("KP", ("", "", True))           # boş kodlarda soru yok
+    d2._onay = lambda metin: pytest.fail("soru sorulmamalı")
+    d2.chk_kp.setChecked(False)
+    d2._tamam()
+    assert d2.sonuc == ("", "", False)
+
+
+def test_3p_sayfa_ayar_olustur_basarisizsa_geri_alinir(app, mesajlar):
+    from app.itp import denetim_kodu as DK
+    p = _olusmus_itp(mesajlar)
+    onceki = list(p.siparis_ozel)
+    p.degisti = False
+    p._denetim_ayar_sor = lambda format, mevcut: ("W", "", False)
+    p.olustur = lambda: None
+    p.denetim_ayar_duzenle()
+    assert p.siparis_ozel == onceki and DK.ayar_oku(p.siparis_ozel) is None and not p.degisti
+
+
+def test_3p_hucre_penceresi_denetim_yok_secenegi(app, mesajlar):
+    from app.itp_page import HucreDuzeltDialog, duzeltme_sutunlari
+    p = _olusmus_itp(mesajlar)
+    satir = _satirlar(p.dokuman, "et_kalinligi")[0]
+    d = HucreDuzeltDialog(satir, {}, None, duzeltme_sutunlari("ITP"))
+    assert d.chk_yok.isHidden()                              # ilk sütun kabul
+    d.cmb_sutun.setCurrentIndex(d.cmb_sutun.findData("denetim_ucuncu"))
+    assert not d.chk_yok.isHidden() and not d.chk_yok.isChecked()
+    d.ed_metin.setPlainText("")                              # yalnız boş metin hâlâ reddedilir
+    d._tamam()
+    assert d.sonuc is None
+    d.chk_yok.setChecked(True)
+    assert not d.ed_metin.isEnabled()
+    d._tamam()
+    assert d.sonuc == ("denetim_ucuncu", "")
+    d2 = HucreDuzeltDialog(satir, {"denetim_ucuncu": ""}, None, duzeltme_sutunlari("ITP"))
+    d2.cmb_sutun.setCurrentIndex(d2.cmb_sutun.findData("denetim_ucuncu"))
+    assert d2.chk_yok.isChecked()                            # kayıtlı boş istisna işaretli gelir
+    d2.chk_yok.setChecked(False)
+    d2.ed_metin.setPlainText("W")
+    d2._tamam()
+    assert d2.sonuc == ("denetim_ucuncu", "W")
+
+
+def test_3p_sayfa_denetim_yok_varsayilani_uygulamaz_kaldirinca_doner(app, mesajlar):
+    p = _olusmus_itp(mesajlar)
+    p._denetim_ayar_sor = lambda format, mevcut: ("W", "", False)
+    p.denetim_ayar_duzenle()
+    s = _satirlar(p.dokuman, "et_kalinligi")[0]
+    p.tree.setCurrentItem(_satir_ogesi(p, s.karakteristik))
+    p._duzelt_sor = lambda satir, mevcut: ("denetim_ucuncu", "")
+    p.hucre_duzelt()
+    assert _satir_ogesi(p, s.karakteristik).text(3) == f"{s.denetim.firma} · — · —"
+    p.tree.setCurrentItem(_satir_ogesi(p, s.karakteristik))
+    gorulen = []
+    p._duzelt_sor = lambda satir, mevcut: gorulen.append(mevcut) or ("denetim_ucuncu", None)
+    p.hucre_duzelt()
+    assert gorulen == [{"denetim_ucuncu": ""}]
+    assert _satir_ogesi(p, s.karakteristik).text(3) == f"{s.denetim.firma} · W · —"
+
+
+def test_o6_olusturma_basarisizsa_denetim_ayari_uygulanmadi_denir(app, mesajlar):
+    """O-6 (2026-12-09 denetim): olustur() başarısızsa ayar geri alınır ve kullanıcıya söylenir
+    (yeni pencere yok; durum satırı)."""
+    from app.itp import denetim_kodu as DK
+    p = _olusmus_itp(mesajlar)
+    p.olustur = lambda: None                          # ör. eksik satırlı taslak
+    n = len(mesajlar)
+    p._denetim_ayar_sor = lambda format, mevcut: ("W", "", False)
+    p.denetim_ayar_duzenle()
+    assert DK.ayar_oku(p.siparis_ozel) is None and len(mesajlar) == n
+    assert "Denetim ayarı uygulanmadı" in p.lbl_durum.text()
+
+
+def test_d6_mandrel_kesirli_sinir_tam_sayi_ust_siniri_acik(app, mesajlar, monkeypatch):
+    """D-6 (2026-12-09 denetim): kesirli sınır (450,5) getInt'e örtük budanmadan verilmez; en çok
+    tam değer (450) açıkça int olarak verilir, etiket tam sayı olduğunu söyler (V-KP-92)."""
+    import app.itp_page as IP
+    from app.itp.yer_tutucu import MandrelSorusu
+    soru = MandrelSorusu(1, 200.0, 10.0, "X65M", 450.5, None)
+    assert soru.sinir == 450.5
+    p = _olusmus_itp(mesajlar)
+    monkeypatch.setattr(IP.QInputDialog, "getItem",
+                        staticmethod(lambda w, b, e, liste, *a: (liste[2], True)))
+    cagri = []
+    monkeypatch.setattr(IP.QInputDialog, "getInt",
+                        staticmethod(lambda w, b, e, *a: cagri.append((e, *a)) or (450, True)))
+    assert p._mandrel_sor(soru) == ("deger", 450)
+    etiket, varsayilan, en_az, en_cok = cagri[0]
+    assert (varsayilan, en_az, en_cok) == (450, 1, 450) and type(en_cok) is int
+    assert "450,5" in etiket and "tam sayı" in etiket

@@ -24,8 +24,9 @@ from app.itp.hesap import BoruGirdisi, boru_hesapla
 from app.itp.karar import mandrel_anahtari
 from app.itp.kontrol import KONTROLLER
 from app.itp.olustur import SABLONLAR, ayrilmis_bolumler, olustur
+from app.itp import denetim_kodu as DK
 from app.itp.siparis_secim import duzeltme_yaz, hucre_metni, satir_hedefi
-from app.itp.uygula import (YEDEK_SATIR, CakismaSorusu, CeviriSorusu, UygulamaHatasi,
+from app.itp.uygula import (YEDEK_SATIR, CakismaSorusu, _devam_mi, CeviriSorusu, UygulamaHatasi,
                             uygula)
 from app.itp.veri import api5l_47 as API
 from app.itp.yer_tutucu import MandrelSorusu
@@ -37,7 +38,7 @@ CAPLAR = (219.1, 323.9, 406.4, 508, 610, 813, 1016, 1219, 1422, 1524, 2134)
 ETLER = (6.35, 7.92, 8.7, 10, 12.7, 15, 19.05, 25.4)
 KAPLAMALAR = (("çıplak", None, None), ("3LPE", "B", 2), ("3LPE", "A", 1), ("3LPP", "C", 3),
               ("FBE", None, None))
-SUTUNLAR = ("kabul", "frekans", "sorumlu", "kayit", "denetim")
+SUTUNLAR = ("kabul", "frekans", "sorumlu", "kayit", "denetim", "denetim_ucuncu")
 KELIMELER = ("alfa", "beta", "gama", "her boru", "her vardiya", "C", "H", "min. 5 mm", "maks. 3",
              "kalibrasyon", "ISO 9001", "EN 10204 3.1")
 # doldurulmamış yer tutucu / Python değeri sızıntısı ("-0°" ve "kalınlığına" gibi metinler hariç)
@@ -262,11 +263,18 @@ def test_rastgele_sartnamelerde_uygulama_kurallari(tohum, tmp_path):
                 if s.uygulanmaz or not s.kontrol:
                     continue
                 sutun, yeni = r.choice(SUTUNLAR), f"DÜZELTME-{i}-{bi}-{si}"
+                beklenen = [(bi, si)]
+                if sutun in DK.DENETIM_SUTUNLARI:    # V-3P-5: denetim kodu kalem / PSL devam satırlarına yayılır
+                    sat, j = d.bolumler[bi].satirlar, si + 1
+                    while j < len(sat) and _devam_mi(sat[si], sat[j]):
+                        if sat[j].karakteristik and not sat[j].uygulanmaz:
+                            beklenen.append((bi, j))
+                        j += 1
                 ozel = duzeltme_yaz(ozel, satir_hedefi(d, bi, si), sutun, d.dil, yeni)
                 d = _sorulari_cevapla(r, d0, secim, kayitlar, ozel)
                 yerler = [(b_i, s_i) for b_i, b in enumerate(d.bolumler)
                           for s_i, x in enumerate(b.satirlar) if yeni in (hucre_metni(x, sutun) or "")]
-                assert yerler == [(bi, si)], baglam
+                assert yerler == beklenen, baglam
         except UygulamaHatasi as e:          # ör. gerekçesi iki dilde de boş uygulanmaz maddesi
             assert str(e), baglam
             continue

@@ -9,7 +9,7 @@ openpyxl kurulu değilse kullanıcıya kurulum yönergesi gösterilir.
 
 import re
 
-from PyQt6.QtWidgets import QFileDialog, QMessageBox
+from PySide6.QtWidgets import QFileDialog, QMessageBox
 from .dil import _
 
 HEADER_BG = "2563EB"   # başlık dolgusu (mavi)

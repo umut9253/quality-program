@@ -9,7 +9,7 @@ işlemdir ve bu kilidi KULLANMAZ: yalnız main.py çağırır.
 """
 import os
 
-from PyQt6.QtCore import QLockFile
+from PySide6.QtCore import QLockFile
 
 from app import database
 

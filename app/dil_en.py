@@ -6,11 +6,12 @@ Yeni metin sarıldığında karşılığı buraya eklenir; tests/test_dil_katalo
 Yer tutucular ({ad}) kaynakla aynı kalır.
 """
 EN = {
+    "{yer}: birim '{d}' yerine '{k}' yazın.": "{yer}: write '{k}' instead of the unit '{d}'.",
+    "Program güncellendi: bilgisayarda tablet sunucusunu kapatıp yeniden açın.":
+        "The program was updated: close and reopen the tablet server on the computer.",
     # ── başlık çubuğu / dil ──
     "İngilizceye geç": "Switch to English",
     "Türkçeye geç": "Switch to Turkish",
-    "Standart güncelleme kontrolü sürüyor; bitince dil değiştirilebilir.":
-        "A standard update check is running; the language can be changed when it finishes.",
     # ── ana pencere, ortak bileşenler, giriş, yönetim, özet ──
     "Açık temaya geç": "Switch to light theme",
     "Koyu temaya geç": "Switch to dark theme",
@@ -22,9 +23,6 @@ EN = {
         "Your permissions have changed; the program will close. Please log in again.",
     "Şifre": "Password",
     "Şifreniz değiştirildi.": "Your password has been changed.",
-    "Tema": "Theme",
-    "Standart güncelleme kontrolü sürüyor; bitince tema değiştirilebilir.":
-        "A standard update check is running; the theme can be changed when it finishes.",
     "YÖNETİM": "ADMINISTRATION",
     "KAYNAK": "WELDING",
     "BELGE TAKİBİ": "DOCUMENT TRACKING",
@@ -149,11 +147,10 @@ EN = {
     "{d} PQR başarısız: {d2}": "{d} PQR(s) failed: {d2}",
     "{d} sertifika {uyari_gun} gün içinde dolacak: {d2}":
         "{d} certificate(s) expire within {uyari_gun} days: {d2}",
-    "{d} standartta yeni sürüm var: {d2}": "New edition available for {d} standard(s): {d2}",
     "{d} WPS'in bağlı PQR'si yok: {d2}": "{d} WPS without a supporting PQR: {d2}",
     "{d} WPS revizyon bekliyor: {d2}": "{d} WPS awaiting revision: {d2}",
     "{d} PQR test sonucu bekliyor: {d2}": "{d} PQR(s) awaiting test results: {d2}",
-    "{d} standart elle kontrol bekliyor (manuel / hata / hiç kontrol edilmedi)":
+    "{d} standart manuel kontrol bekliyor (manuel / hata / hiç kontrol edilmedi)":
         "{d} standard(s) awaiting manual check (manual / error / never checked)",
     "{d} sertifikanın bitiş tarihi yok": "{d} certificate(s) without an expiry date",
     # ── sayfalar, sütunlar, alanlar, durumlar, dışa aktarma ──
@@ -388,8 +385,7 @@ EN = {
     "Bağlı PQR'si yok": "No supporting PQR",
     "Sonuç bekliyor": "Awaiting result",
     "WPS'e bağlı değil": "Not linked to a WPS",
-    "Yeni sürüm var": "New edition available",
-    "Elle kontrol bekliyor": "Awaiting manual check",
+    "Manuel Kontrol Bekliyor": "Awaiting Manual Check",
     "Son kontrol": "Last check",
     "Yakında dolacak": "Expiring soon",
     "Süresi dolmuş": "Expired",
@@ -529,19 +525,25 @@ EN = {
     "Amaç": "Service",
     "Dış Kaplama": "External Coating",
     "Kaplama Sınıfı": "Coating Class",
-    "Kaplama Kalınlığı (mm)": "Coating Thickness (mm)",
+    "Kaplama Kalınlığı (mm · epoksi µm)": "Coating Thickness (mm · epoxy µm)",
+    "Kaplama Standardı": "Coating Standard",
+    "DN": "DN",
+    "Satır {d}: DN tam sayı olmalı ('{metin}')": "Row {d}: DN must be an integer ('{metin}')",
+    "Satır {d}: kaplama kalınlığı: {e}": "Row {d}: coating thickness: {e}",
     "kaplama kalınlığı": "coating thickness",
     "Kalem {no}: kaplama kalınlığı (mm) ile kalınlık sınıfı ikisi birden verilmez":
         "Item {no}: coating thickness (mm) and thickness class cannot both be given",
     "Kalem {no}: kaplama kalınlığı pozitif sayı olmalı ({k})":
         "Item {no}: the coating thickness must be a positive number ({k})",
-    "Kalem {no}: {mm} mm (standart en az {alt} mm)":
-        "Item {no}: {mm} mm (standard minimum {alt} mm)",
+    "Kalem {no}: {mm} mm (standart en az {alt} mm — {atif})":
+        "Item {no}: {mm} mm (standard minimum {alt} mm — {atif})",
+    "Kalem {no}: epoksi kat toplamı {um} µm (standart en az {alt} µm — {atif})":
+        "Item {no}: total epoxy coat thickness {um} µm (standard minimum {alt} µm — {atif})",
     "Kaplama kalınlığı standardın altında": "Coating thickness below the standard",
-    "Girilen kaplama kalınlığı ISO 21809-1 Tablo 2 sınıf 1 (en düşük) "
-    "değerinin altında:\n\n{d}\n\nDoküman girilen değerle oluşturuldu.":
-        "The entered coating thickness is below the ISO 21809-1 Table 2 class 1 (lowest) "
-        "value:\n\n{d}\n\nThe document was created with the entered value.",
+    "Girilen kaplama kalınlığı standardın en düşük değerinin altında:\n\n{d}"
+    "\n\nDoküman girilen değerle oluşturuldu.":
+        "The entered coating thickness is below the lowest value of the standard:\n\n{d}"
+        "\n\nThe document was created with the entered value.",
     "İç Kaplama": "Internal Lining",
     "ITP (EN)": "ITP (EN)",
     "Kalite Planı – çıplak boru (TR)": "Quality Plan – bare pipe (TR)",
@@ -562,6 +564,18 @@ EN = {
     "Örnek sipariş yükle": "Load sample order",
     "Oluştur": "Generate",
     "Excel'e aktar": "Export to Excel",
+    "Aktarılıyor…": "Exporting…",
+    "Excel aktarımı": "Excel export",
+    "Excel aktarımı sürüyor; bitmesini bekleyin.": "Excel export in progress; please wait for it to finish.",
+    "Aktarılan belge kayıtlı değil.": "The exported document is not saved to a record.",
+    "Dosya yazıldı ancak kayda geçmedi:\n{sonuc}\n\nNeden: {neden}\n\nBu dosyayı müşteriye "
+    "göndermeyin; sorunu giderip yeniden aktarın.":
+        "The file was written but not recorded:\n{sonuc}\n\nReason: {neden}\n\nDo not send this file "
+        "to the customer; fix the problem and export again.",
+    "Kaydı yeniden açıp tekrar aktarın.": "Reopen the record and export again.",
+    "Excel aktarımı kayda geçmedi (kilit iptali)": "Excel export not recorded (lock cancelled)",
+    "Excel yazımı tamamlanmadı; dosya yazılmamış ya da eksik olabilir.":
+        "Excel writing did not complete; the file may be missing or incomplete.",
     "Girdileri doldurup «Oluştur»a basın.": "Fill in the inputs and press «Generate».",
     "Excel'e aktarıldı": "Exported to Excel",
     "Sipariş kalemlerinden ITP veya Kalite Planı oluşturun, önizleyin ve Excel'e aktarın":
@@ -679,6 +693,11 @@ EN = {
     "Veritabanı daha yeni bir program sürümüyle oluşturulmuş (şema sürümü {surum}, bu program {SEMA_SURUMU}). Programı güncelleyin; dosyaya dokunulmadı.":
         "The database was created by a newer version of the program (schema version {surum}, this program {SEMA_SURUMU}). Update the program; the file was not touched.",
     "açılamadı ({e})": "could not be opened ({e})",
+    "Denetim görüntüsünde iki firma alanı var; hangisinin geçerli olduğu belirlenemedi.":
+        "The inspection snapshot has two company fields; cannot tell which one is valid.",
+    "ITP kaydı {kid} okunamadı (bozuk JSON ya da görüntü: {e}); şema 10 göçü yapılamadı.":
+        "ITP record {kid} could not be read (corrupt JSON or snapshot: {e}); schema 10 migration not done.",
+    "ITP kaydı {kid}: {e}": "ITP record {kid}: {e}",
     "Veritabanı {neden}.\nDosya: {yol}": "Database {neden}.\nFile: {yol}",
     "Veritabanı bozuk: {e}\nDosya: {yol} (silinmedi; kopyası: {kopya}).\nSon sağlam yedek: {BACKUP_DIR} içindeki auto_kalite_*.db":
         "The database is corrupt: {e}\nFile: {yol} (not deleted; copy: {kopya}).\nLast good backup: auto_kalite_*.db in {BACKUP_DIR}",
@@ -854,7 +873,6 @@ EN = {
     # ── program adı ──
     "Kalite Yönetim Sistemi": "Quality Management System",
     # ── ITP hesap / doküman / görüntü / şablon hata mesajları ──
-    "Dil": "Language",
     "{aciklama}: {d} satır eşleşti (1 bekleniyordu)": "{aciklama}: {d} rows matched (expected 1)",
     "Kalem {no}: psl '{psl}' desteklenmiyor {PSL_DEGERLERI}":
         "Item {no}: PSL '{psl}' is not supported {PSL_DEGERLERI}",
@@ -871,6 +889,24 @@ EN = {
     "Kalem {no}: {etiket} pozitif olmalı ({d})": "Item {no}: {etiket} must be positive ({d})",
     "Kalem {no}: {dis_kaplama} için kaplama/kalınlık sınıfı verilmez":
         "Item {no}: no coating/thickness class applies to {dis_kaplama}",
+    "Kalem {no}: {dis_kaplama} için kaplama standardı '{s}' desteklenmiyor":
+        "Item {no}: coating standard '{s}' is not supported for {dis_kaplama}",
+    "Kalem {no}: kat kalınlıkları (µm) yalnız {EPOKSI_KAPLAMALAR} kaleminde verilir":
+        "Item {no}: coat thicknesses (µm) apply only to {EPOKSI_KAPLAMALAR} items",
+    "Kalem {no}: kat sayısı 1 ile {maks} arasında olmalı ({k})":
+        "Item {no}: the number of coats must be between 1 and {maks} ({k})",
+    "Kalem {no}: kat kalınlıkları (µm) liste olarak verilmeli ({k})":
+        "Item {no}: coat thicknesses (µm) must be given as a list ({k})",
+    "Kalem {no}: kat kalınlığı en az {min}, en çok {maks} µm sayı olmalı ({k})":
+        "Item {no}: each coat thickness must be a number of at least {min} and at most {maks} µm ({k})",
+    "Kalem {no}: {s} kaleminde kaplama kalınlığı (mm) zorunlu":
+        "Item {no}: coating thickness (mm) is required for {s} items",
+    "Kalem {no}: DN 1 ile {maks} arasında tam sayı olmalı ({dn})":
+        "Item {no}: DN must be a whole number between 1 and {maks} ({dn})",
+    "Kalem {no}: DN yalnız {s} kaleminde verilir":
+        "Item {no}: DN applies only to {s} items",
+    "'{metin}' okunamadı: kat kalınlıklarını µm olarak '+' ile ayırın (ör. 50 + 300)":
+        "'{metin}' could not be read: separate coat thicknesses in µm with '+' (e.g. 50 + 300)",
     "KP: bölüm 2 (Şartname) Excel katmanında şartname listesinden basılır; şablonda bölüm 2 olmamalı":
         "QP: section 2 (Specification) is printed from the specification list in the Excel layer; the template must not contain section 2",
     "desteklenmeyen format/dil: {format}/{dil}": "unsupported format/language: {format}/{dil}",
@@ -972,8 +1008,6 @@ EN = {
     'Madde türü': 'Clause type',
     'Bu kontrolün sayısal kriteri yok; sayısal madde girilemez.':
         'This check has no numeric criterion; a numeric clause cannot be entered.',
-    'boş = sınırsız': 'empty = unlimited',
-    'mm, bar, % …': 'mm, bar, % …',
     'Kriter': 'Criterion',
     'Alt sınır': 'Lower limit',
     'Üst sınır': 'Upper limit',
@@ -998,8 +1032,6 @@ EN = {
     'Madde ekle': 'Add clause',
     'Çap aralığı (mm, isteğe bağlı)': 'Diameter range (mm, optional)',
     'Et aralığı (mm, isteğe bağlı)': 'Wall thickness range (mm, optional)',
-    'en az': 'min.',
-    'en çok': 'max.',
     'Bu kontrolün henüz şablonu yok; madde kaydedilir, şablon gelince uygulanır.':
         'This check has no template yet; the clause is saved and applied when a template is added.',
     'İsteğe bağlı maddeler gruplanır; siparişte grup başına tek soru sorulur. Zorunlu maddeler gruba girmez.':
@@ -1020,10 +1052,8 @@ EN = {
     'Seçili madde silinsin mi?': 'Delete the selected clause?',
     'Yeni bölüm (isteğe bağlı)': 'New section (optional)',
     'Bulunduğu şablonlar: {d}': 'Templates containing it: {d}',
-    '{ad}: en az ve en çok birlikte girilmeli.': '{ad}: enter min. and max. together.',
     'Çap aralığı': 'Diameter range',
     'Et aralığı': 'Wall thickness range',
-    "{ad} sayı değil: '{t}'": "{ad} is not a number: '{t}'",
     'Satır {d}: grup adı (TR) boş olamaz.': 'Row {d}: group name (TR) cannot be empty.',
     'Ara (kurum, ad, no…)': 'Search (institution, name, no.…)',
     'Yürürlüğe al': 'Put into force',
@@ -1079,7 +1109,6 @@ EN = {
     "Sipariş kararı": "Order decision",
     "{atif}: «{ad}» {sutun} için üst öncelikli değer geçerli; madde uygulanmadı.": "{atif}: a higher-priority value applies to «{ad}» {sutun}; clause not applied.",
     "{atif}: uygulanmaz maddesinin gerekçesi boş.": "{atif}: the reason of the not-applicable clause is empty.",
-    "{ad} madde {kaynak}: sayısal madde henüz uygulanmıyor (Plan 5c-4); maddeyi ek satır ya da metin olarak girin.": "{ad} clause {kaynak}: numeric clauses are not applied yet (Plan 5c-4); enter the clause as an additional row or text.",
     "Şartname seçimi biçimi geçersiz.": "Specification selection format is invalid.",
     "Siparişe özel değer biçimi geçersiz.": "Order-specific value format is invalid.",
     # Plan 5c-1 doğrulama düzeltmeleri
@@ -1299,4 +1328,585 @@ EN = {
     "Belgedeki müşteri adı": "Customer name in the document",
     "Belge adı…": "Document name…",
     "Belgede müşteri adı ne yazsın?\n(Müşteri kartı: {ad}. Her kelime büyük harfle başlatılır (kısaltmaları büyük harfle yazın, ör. KURUM_B). Yalnız büyük/küçük harf farkı kart adı sayılır; farklı bir ad belgeye yazılır ve bu kayıtta ve kopya / yeni revizyonlarında kalır.)": "What customer name should the document show?\n(Customer card: {ad}. The first letter of every word is capitalized (write abbreviations in capitals, e.g. KURUM_B). Only a capital/lowercase difference counts as the card name; a different name is written to the document and is kept in this record and in its copies / new revisions.)",
+    # tablet sunucusu (2026-11-25)
+    "Son Sürüm (elle)": "Latest Edition (manual)",
+    "Klasör No": "Folder No",
+    "bilinmeyen adres": "unknown address",
+    "Veritabanı bulunamadı — önce masaüstü programı açın.": "Database not found — open the desktop program first.",
+    "Veritabanı okunamadı; ayrıntı sunucu penceresinde.": "The database could not be read; details are in the server window.",
+    "Content-Length gerekli.": "Content-Length is required.",
+    "Geçersiz Content-Length.": "Invalid Content-Length.",
+    "İstek çok büyük (en çok {kb} KB). ITP / KP'de kalem sayısını azaltın ya da kaydı masaüstü programda düzenleyin.": "The request is too large (at most {kb} KB). Reduce the number of items in the ITP / QP or edit the record in the desktop program.",
+    "Müşteriye aktarım (Excel'e aktar) yalnız masaüstü programdan yapılır.": "Export to the customer (Export to Excel) is only possible from the desktop program.",
+    "Kilitli revizyon yalnız masaüstü programdan silinir (Yönetici + gerekçe).": "A locked revision can only be deleted from the desktop program (Administrator + reason).",
+    "Kaydetmeden önce «Oluştur»a basıp soruları cevaplayın (cevaplanmamış soru: {s}).": "Before saving, press «Generate» and answer the questions (unanswered question: {s}).",
+    "İstek JSON olmalı (Content-Type: application/json).": "The request must be JSON (Content-Type: application/json).",
+    "Geçersiz JSON.": "Invalid JSON.",
+    "İstek gövdesi bir nesne olmalı.": "The request body must be an object.",
+    "Giriş için POST kullanın.": "Use POST to log in.",
+    "Dil değiştirmek için PUT kullanın.": "Use PUT to change the language.",
+    "Oturum yok ya da süresi doldu; yeniden giriş yapın.": "No session or the session has expired; please log in again.",
+    "Kayıt bulunamadı; başka bir cihazda silinmiş olabilir.": "Record not found; it may have been deleted on another device.",
+    "'{ad}' kullanıcısının rolü ({d}) Excel indirmeye yetmiyor.": "The role of user '{ad}' ({d}) does not allow downloading Excel.",
+    "'{a}' alanı geçersiz türde.": "Field '{a}' has an invalid type.",
+    "'{a}' alanı geçersiz: yalnız tr ya da en.": "Field '{a}' is invalid: only tr or en.",
+    "Satır {d}: {ad} dil değişmeden önce okunamadı ('{metin}'); kontrol edip yeniden yazın.":
+        "Row {d}: {ad} could not be read before the language was switched ('{metin}'); check it and "
+        "type it again.",
+    "Dil değişmeden önce okunamadı; kontrol edip yeniden yazın.":
+        "Could not be read before the language was switched; check it and type it again.",
+    "Kayıt numarası (No) boş olamaz.": "The record number (No) cannot be empty.",
+    "'veri' alanı bir nesne olmalı.": "The 'veri' field must be an object.",
+    "Kayıt sürümü (surum) eksik ya da geçersiz.": "The record version (surum) is missing or invalid.",
+    # tablet arayüzü tablet/web (2026-11-25)
+    "+  Yeni kayıt": "+  New record",
+    "Ara (doküman no, müşteri, proje, sipariş no...)": "Search (document no, customer, project, order no...)",
+    "Ara (no, başlık, kuruluş, proses...)": "Search (no, title, organization, process...)",
+    "Bağlantı": "Connection",
+    "Bağlantı ayarları": "Connection settings",
+    "Bağlantı yok": "No connection",
+    "Bağlı: {host}": "Connected: {host}",
+    "Beklenmeyen hata": "Unexpected error",
+    "Bekliyor": "Pending",
+    "Belge": "Document",
+    "Bilgisayarda tablet sunucusunun açık olduğunu ve tabletin aynı Wi-Fi ağında olduğunu kontrol edin.": "Check that the tablet server is running on the computer and that the tablet is on the same Wi-Fi network.",
+    "Bilinmeyen neden.": "Unknown reason.",
+    "Bitiş: {d}": "Expiry: {d}",
+    "Bu kayıt silinsin mi? Bu işlem geri alınamaz (değişiklik kaydında kalır).": "Delete this record? This cannot be undone (it stays in the change log).",
+    "Bu taslak henüz Excel'e aktarılmamış; tabletten yalnız müşteriye giden son aktarım indirilir.": "This draft has not been exported to Excel yet; only the last export sent to the customer can be downloaded from the tablet.",
+    "Bölümler": "Sections",
+    "Dikkat gerektirenler": "Needs attention",
+    "Dış kaplama": "External coating",
+    "ELLE GİRİLECEK alanlar: {d}": "MANUAL ENTRY fields: {d}",
+    "ELLE GİRİLECEK: {d}": "MANUAL ENTRY: {d}",
+    "En yakın": "Nearest",
+    "Excel hazırlanıyor…": "Preparing Excel…",
+    "Excel indir": "Download Excel",
+    "Excel indirilemedi.": "Excel could not be downloaded.",
+    "Excel indirme uygulama içinde henüz yok. Tabletin tarayıcısında https://{host} adresini açıp oradan indirin.": "Excel download is not available inside the app yet. Open https://{host} in the tablet browser and download it there.",
+    "Giriş yapılamadı.": "Login failed.",
+    "Giriş yapılıyor…": "Logging in…",
+    "Günaydın": "Good morning",
+    "Güncel kayıt alınamadı; bağlantıyı kontrol edip yeniden deneyin.": "The current record could not be retrieved; check the connection and try again.",
+    "Güncel kayıt yüklendi; değiştirdiğiniz alanlar korundu. Kontrol edip yeniden kaydedin.": "The current record has been loaded; the fields you changed were kept. Review and save again.",
+    "Kalemler": "Items",
+    "Kaydedilemedi.": "Could not be saved.",
+    "Kaydediliyor…": "Saving…",
+    "Kayıt açılamadı": "Record could not be opened",
+    "Kayıt başka cihazda değiştirildi.": "The record was changed on another device.",
+    "Kayıt başka cihazda silinmiş; değişiklikleriniz kaydedilmedi.": "The record was deleted on another device; your changes were not saved.",
+    "Kendi kullanıcı adınız ve şifrenizle giriş yapın.": "Log in with your own username and password.",
+    "Kritik": "Critical",
+    "No alanı boş olamaz.": "The No field cannot be empty.",
+    "Notlar ({d})": "Notes ({d})",
+    "Oturumunuz kapandı ya da süresi doldu; yeniden giriş yapın.": "Your session has ended or expired; please log in again.",
+    "PQR listesi": "PQR list",
+    "PQR'si yok": "No PQR",
+    "PQR: {d}": "PQR: {d}",
+    "WPS listesi": "WPS list",
+    "Referans": "Reference",
+    "Silinemedi.": "Could not be deleted.",
+    "Sipariş": "Orders",
+    "Sunucu bir hata döndürdü (kod {kod}).": "The server returned an error (code {kod}).",
+    "Sunucu hatası": "Server error",
+    "Sunucu hatası.": "Server error.",
+    "Sunucuya ulaşılamıyor": "Cannot reach the server",
+    "Sunucuya ulaşılamıyor.": "Cannot reach the server.",
+    "Dil değiştirilemedi.": "Could not change the language.",
+    "Önce değişiklikleri kaydedin ya da vazgeçin.": "Save or discard your changes first.",
+    "Kaydedilmemiş değişiklikler kaybolacak. Devam edilsin mi?": "Unsaved changes will be lost. Continue?",
+    "Sunucuya ulaşılamıyor. Bilgisayarda tablet sunucusunun açık ve tabletin aynı Wi-Fi ağında olduğunu kontrol edin.": "Cannot reach the server. Check that the tablet server is running on the computer and that the tablet is on the same Wi-Fi network.",
+    "Sunucuya ulaşılamıyor; değişiklik kaydedilmedi.": "Cannot reach the server; the change was not saved.",
+    "Sunucuya ulaşılamıyor; dosya indirilemedi.": "Cannot reach the server; the file could not be downloaded.",
+    "Sürüm: {d}": "Edition: {d}",
+    "Tarihsiz": "No date",
+    "Uygulanmaz: {d}": "Not applicable: {d}",
+    "Yükleniyor…": "Loading…",
+    "{ad} (belgede: {belge})": "{ad} (in the document: {belge})",
+    "{ad} ({d} gün)": "{ad} ({d} days)",
+    "{ad} — yeni kayıt": "{ad} — new record",
+    "{d} / {n} kayıt": "{d} / {n} records",
+    "{d} gün kaldı": "{d} day(s) left",
+    "{d} kalem": "{d} item(s)",
+    "{no} silinsin mi? Bu işlem geri alınamaz (değişiklik kaydında kalır).": "Delete {no}? This cannot be undone (it stays in the change log).",
+    "{no} — düzenle": "{no} — edit",
+    "{wps} WPS · {pqr} PQR · {std} standart · {cert} sertifika": "{wps} WPS · {pqr} PQR · {std} standards · {cert} certificates",
+    "Çıkış yapıldı.": "You have been logged out.",
+    "Önizleme": "Preview",
+    "Önizleme oluşturulamadı": "Preview could not be created",
+    "Özet": "Summary",
+    "İndirildi: {ad}": "Downloaded: {ad}",
+    "İyi akşamlar": "Good evening",
+    "İyi günler": "Good afternoon",
+    # ── tablet cihaz eşleme (spec 2026-11-26) ──
+    "Tablet uygulaması güncel değil (cihaz bilgisi yok). Sayfayı yenileyin ya da tablet uygulamasını güncelleyin.": "The tablet app is out of date (no device information). Reload the page or update the tablet app.",
+    "Talep bulunamadı (kaldırılmış ya da daha yeni bir talep açılmış olabilir).": "Request not found (it may have been removed or replaced by a newer request).",
+    "Bu cihaz zaten onaylandı.": "This device has already been approved.",
+    "Bu cihaz zaten reddedildi.": "This device has already been rejected.",
+    "Talebin süresi doldu; tablette yeniden giriş yapılmalı.": "The request has expired; log in again on the tablet.",
+    "Kod uyuşmuyor: talep yenilenmiş olabilir. Listeyi yenileyip tablette görünen kodu yeniden karşılaştırın.": "The code does not match: the request may have been renewed. Refresh the list and compare the code shown on the tablet again.",
+    "Cihaz bulunamadı (başka bir oturumda kaldırılmış olabilir).": "Device not found (it may have been removed in another session).",
+    "Onay durumu için GET kullanın.": "Use GET for the approval status.",
+    "Onay talebinin süresi doldu ya da talep geçersiz; yeniden giriş yapın.": "The approval request has expired or is invalid; please log in again.",
+    "Cihaz onayını yalnız Yönetici verebilir.": "Only an Administrator can approve devices.",
+    "Cihaz listesi için GET kullanın.": "Use GET for the device list.",
+    "Onay / ret için POST kullanın.": "Use POST to approve / reject.",
+    "{kullanici} kullanıcısının '{cihaz}' cihazı kaldırılsın mı? Bu cihazdaki açık oturum kapanır; cihaz bir sonraki girişte yeniden onay ister.": "Remove the device '{cihaz}' of user {kullanici}? The open session on this device is closed; the device needs approval again at the next login.",
+    "<b>Tablette görünen kod: {kod}</b> — kod tablettekiyle aynı mı?": "<b>Code shown on the tablet: {kod}</b> — is it the same as on the tablet?",
+    "<b>{ad}</b> ({rol}) yeni bir cihazdan giriş yapmak istiyor.": "<b>{ad}</b> ({rol}) wants to log in from a new device.",
+    "Cihaz adı": "Device name",
+    "Cihaz kaldırıldı": "Device removed",
+    "Cihaz onay talebi": "Device approval request",
+    "Cihaz onaylandı": "Device approved",
+    "Cihaz onayı": "Device approval",
+    "Cihaz reddedildi": "Device rejected",
+    "Cihaz: {cihaz} · {ip} · {zaman}": "Device: {cihaz} · {ip} · {zaman}",
+    "Cihazlar": "Devices",
+    "Cihazı kaldır": "Remove device",
+    "Kaldır…": "Remove…",
+    "Kod": "Code",
+    "Onay bekliyor": "Awaiting approval",
+    "Onay zamanı": "Approved at",
+    "Onayla": "Approve",
+    "Onaylı": "Approved",
+    "Reddedildi": "Rejected",
+    "Reddet": "Reject",
+    "Son IP": "Last IP",
+    "Son kullanım": "Last used",
+    "Sonra": "Later",
+    "Süresi doldu (30 gün)": "Expired (30 days)",
+    "Tablet cihaz eşlemeleri: onay bekleyen talepler ve onaylı cihazlar (30 gün kullanılmayan yeniden onay ister)": "Tablet device pairings: pending requests and approved devices (a device unused for 30 days needs approval again)",
+    "Tablet güvenliği güncellendi: tabletler bir sonraki girişte bu bilgisayardan onay isteyecek. Tablet sunucusu açıksa kapatıp yeniden açın.":
+        "Tablet security has been updated: tablets will ask for approval from this computer at their next login. If the tablet server is running, close and reopen it.",
+    "Tablet güvenliği": "Tablet security",
+    "Talep süresi doldu": "Request expired",
+    "Yalnız onay bekleyen talepler onaylanabilir ya da reddedilebilir.": "Only pending requests can be approved or rejected.",
+    "Yeni cihaz onayı": "New device approval",
+    "{kullanici} — {cihaz}\nTablette görünen kod: {kod}\nKod tablettekiyle aynıysa onaylayın. Onaylansın mı?": "{kullanici} — {cihaz}\nCode shown on the tablet: {kod}\nApprove only if it matches the tablet. Approve?",
+    "Önce tablodan bir cihaz seçin.": "First select a device in the table.",
+    "Cihaz onayı reddedildi. Yöneticinize başvurun.": "Device approval was rejected. Contact your administrator.",
+    "Sunucuya ulaşılamıyor; yeniden deneniyor…": "Cannot reach the server; retrying…",
+    "Onay talebinin süresi doldu; yeniden giriş yapın.": "The approval request has expired; please log in again.",
+    "{n} cihaz onay bekliyor": "{n} device(s) awaiting approval",
+    "Cihaz listesi alınamadı.": "The device list could not be loaded.",
+    "Onay bekleyen cihaz yok.": "No devices are awaiting approval.",
+    "Kod, onay isteyen tablettekiyle aynıysa onaylayın.": "Approve only if the code matches the one on the requesting tablet.",
+    "İşlem yapılamadı.": "The action could not be completed.",
+    "Bu cihaz ilk kez kullanılıyor. Yöneticinin onayı bekleniyor. Onay ekranında bu kodu görmelidir:": "This device is being used for the first time. Waiting for an administrator's approval. The approval screen should show this code:",
+    # ── cihaz eşleme güvenlik varsayımları (V-CE-17/18, 2026-11-26) ──
+    "Bu cihazın onay talebi reddedildi; {sure} sonra yeniden deneyin ya da Yöneticinize başvurun.": "The approval request for this device was rejected; try again in {sure} or contact your administrator.",
+    "Az önce başka bir cihazdan onay talebi açıldı; yeni talep için {sure} bekleyin.": "An approval request was just opened from another device; wait {sure} before a new request.",
+    "Kendi cihazınızın talebine tabletten karar veremezsiniz: masaüstü programından onaylayın.": "You cannot decide on your own device's request from a tablet: approve it in the desktop program.",
+    "Kendi cihazınız: bu talebi masaüstü programından onaylayın.": "Your own device: approve this request in the desktop program.",
+    # ── cihaz / oturum güvenliği (kod partisi C, 2026-12-04) ──
+    "Cihaz talebi iptal edildi": "Device request cancelled",
+    "Giriş: cihaz onayı bekliyor": "Login: device approval pending",
+    "Giriş: cihaz talebi bekletildi": "Login: device request deferred",
+    "Giriş iptal: şifre / hesap değişti": "Login cancelled: password / account changed",
+    "Cihaz onayını yalnız Yönetici verebilir (rolünüz değişmiş olabilir; programa yeniden giriş yapın).": "Only an administrator can approve devices (your role may have changed; log in to the program again).",
+    "Bu tabletin onayı doğrulanamadı; cihaz kararı verilemez. Yeniden giriş yapın.": "This tablet's approval could not be verified; no device decision can be made. Please log in again.",
+    "Talep bu tabletten açılmış: aynı cihazdan onaylanamaz. Masaüstünden ya da başka bir Yönetici tabletinden karar verin.": "The request was opened from this tablet: it cannot be approved from the same device. Decide in the desktop program or from another administrator's tablet.",
+    "Şifreniz ya da hesap durumunuz az önce değişti; yeniden giriş yapın.": "Your password or account status has just changed; please log in again.",
+    "Cihaz kararı reddedildi (yetki)": "Device decision refused (authorisation)",
+    "Talebinizi iptal ettiniz; {sure} sonra yeniden deneyin.": "You cancelled your request; try again in {sure}.",
+    "Cihazı yalnız Yönetici kaldırabilir (rolünüz değişmiş olabilir; programa yeniden giriş yapın).": "Only an administrator can remove devices (your role may have changed; log in to the program again).",
+    # ── sayısal madde kriter kataloğu (Plan 5c-4a, app/itp/kriter_katalog.py) ──
+    "Hidrostatik test basıncı üst sınırı": "Hydrostatic test pressure upper limit",
+    "Hidrostatik test tutma süresi": "Hydrostatic test holding time",
+    "Çentik darbe enerjisi, gövde ortalama": "Charpy impact energy, pipe body average",
+    "Çentik darbe enerjisi, gövde tekil": "Charpy impact energy, pipe body individual",
+    "Çentik darbe enerjisi, kaynak ortalama": "Charpy impact energy, weld average",
+    "Çentik darbe enerjisi, kaynak tekil": "Charpy impact energy, weld individual",
+    "Çentik darbe test sıcaklığı": "Charpy impact test temperature",
+    "ISO 21809-1 aşındırıcı iletkenliği": "ISO 21809-1 abrasive conductivity",
+    "ISO 21809-1 çözünür tuz": "ISO 21809-1 soluble salt",
+    "ISO 21809-1 yüzey pürüzlülüğü": "ISO 21809-1 surface roughness",
+    "ISO 21809-1 FBE kalınlığı": "ISO 21809-1 FBE thickness",
+    "ISO 21809-1 sıvı epoksi kalınlığı": "ISO 21809-1 liquid epoxy thickness",
+    "ISO 21809-1 yapıştırıcı kalınlığı": "ISO 21809-1 adhesive thickness",
+    "ISO 21809-1 toplam kaplama kalınlığı": "ISO 21809-1 total coating thickness",
+    "ISO 21809-1 kür derecesi (ΔTg)": "ISO 21809-1 degree of cure (ΔTg)",
+    "ISO 21809-1 darbe dayanımı": "ISO 21809-1 impact strength",
+    "ISO 21809-1 soyulma mukavemeti, 23 °C": "ISO 21809-1 peel strength, 23 °C",
+    "ISO 21809-1 soyulma mukavemeti, yüksek sıcaklık": "ISO 21809-1 peel strength, high temperature",
+    "ISO 21809-1 indentasyon, 23 °C": "ISO 21809-1 indentation, 23 °C",
+    "ISO 21809-1 indentasyon, maks. tasarım sıcaklığı": "ISO 21809-1 indentation, max. design temperature",
+    "ISO 21809-1 kopmada uzama": "ISO 21809-1 elongation at break",
+    "ISO 21809-1 katodik ayrılma, 65 °C / 24 saat": "ISO 21809-1 cathodic disbondment, 65 °C / 24 h",
+    "ISO 21809-1 katodik ayrılma, 23 °C / 28 gün": "ISO 21809-1 cathodic disbondment, 23 °C / 28 d",
+    "ISO 21809-1 katodik ayrılma, maks. işletme sıcaklığı / 28 gün":
+        "ISO 21809-1 cathodic disbondment, max. operating temperature / 28 d",
+    "ISO 21809-1 sıcak su daldırma direnci, en büyük": "ISO 21809-1 hot water immersion resistance, maximum",
+    "ISO 21809-1 sıcak su daldırma direnci, ortalama": "ISO 21809-1 hot water immersion resistance, average",
+    "ISO 21809-1 ürün kararlılığı (ΔMFR)": "ISO 21809-1 product stability (ΔMFR)",
+    "ISO 21809-2 aşındırıcı iletkenliği": "ISO 21809-2 abrasive conductivity",
+    "ISO 21809-2 çözünür tuz": "ISO 21809-2 soluble salt",
+    "ISO 21809-2 yüzey pürüzlülüğü": "ISO 21809-2 surface roughness",
+    "ISO 21809-2 FBE kaplama kalınlığı": "ISO 21809-2 FBE coating thickness",
+    "DIN 30670-1 çözünür tuz": "DIN 30670-1 soluble salt",
+    "DIN 30670-1 yüzey pürüzlülüğü": "DIN 30670-1 surface roughness",
+    "DIN 30670-1 epoksi kalınlığı": "DIN 30670-1 epoxy thickness",
+    "DIN 30670-1 yapıştırıcı kalınlığı": "DIN 30670-1 adhesive thickness",
+    "DIN 30670-1 toplam kaplama kalınlığı": "DIN 30670-1 total coating thickness",
+    "DIN 30670-1 katodik ayrılma, 65 °C / 24 saat": "DIN 30670-1 cathodic disbondment, 65 °C / 24 h",
+    "DIN 30670-1 soyulma mukavemeti, hortum ekstrüzyonu, 20 °C": "DIN 30670-1 peel strength, annular extrusion, 20 °C",
+    "DIN 30670-1 soyulma mukavemeti, sarma ekstrüzyonu, 20 °C": "DIN 30670-1 peel strength, side-wrap extrusion, 20 °C",
+    "DIN 30670-1 darbe dayanımı": "DIN 30670-1 impact strength",
+    "DIN 30670-1 indentasyon, 23 °C": "DIN 30670-1 indentation, 23 °C",
+    "DIN 30670-1 indentasyon, maks. tasarım sıcaklığı": "DIN 30670-1 indentation, max. design temperature",
+    "DIN 30670-1 kopmada uzama": "DIN 30670-1 elongation at break",
+    "DIN 30670-1 ürün kararlılığı (ΔMFR)": "DIN 30670-1 product stability (ΔMFR)",
+    "ISO 21809-2 darbe": "ISO 21809-2 impact",
+    "ISO 21809-2 katodik ayrılma, 65 °C / 24 saat": "ISO 21809-2 cathodic disbondment, 65 °C / 24 h",
+    "ISO 21809-2 katodik ayrılma, 65 °C / 28 gün": "ISO 21809-2 cathodic disbondment, 65 °C / 28 d",
+    "ISO 21809-2 katodik ayrılma, maks. tasarım sıcaklığı / 28 gün":
+        "ISO 21809-2 cathodic disbondment, max. design temperature / 28 d",
+    "ISO 21809-2 arayüz kirliliği": "ISO 21809-2 interface contamination",
+    "ISO 21809-2 süreklilik test gerilimi": "ISO 21809-2 continuity test voltage",
+    # ── sayısal madde doğrulaması (Plan 5c-4a, app/itp/sartname.py) ──
+    'eksi tolerans': 'minus tolerance',
+    'artı tolerans': 'plus tolerance',
+    '{yer}: dahil bayrağı [alt, üst] doğru/yanlış olmalı.': '{yer}: the inclusive flags [lower, upper] must be true/false.',
+    "'{d}' sayı olarak okunamadı: {kural}": "'{d}' could not be read as a number: {kural}",
+    "Ondalık ayracı virgül, binlik ayracı nokta; nokta yalnız tam 3 haneli gruptan önce yazılır (ör. 1.234,5).": "The decimal separator is a comma and the thousands separator is a dot; a dot may only precede a group of exactly 3 digits (e.g. 1.234,5).",
+    "Ondalık ayracı nokta, binlik ayracı virgül; virgül yalnız tam 3 haneli gruptan önce yazılır (ör. 1,234.5).": "The decimal separator is a dot and the thousands separator is a comma; a comma may only precede a group of exactly 3 digits (e.g. 1,234.5).",
+    "Satır {d}: {ad} sayı değil ('{metin}'). {kural}": "Row {d}: {ad} is not a number ('{metin}'). {kural}",
+    '{yer}: boş uç «standart kalır» ya da «sınırsız» olmalı.': '{yer}: an empty limit must be «standard applies» or «unlimited».',
+    '{yer}: kalite listesi boş olmayan, tekrarsız kalite adları olmalı.': '{yer}: the grade list must contain non-empty grade names without repetition.',
+    "{yer}: '{d}' eski kriter adı; yeni maddede seçilmez (ör. Charpy için gövde / kaynak, ortalama / tekil).": "{yer}: '{d}' is an old criterion name and cannot be chosen in a new clause (e.g. for Charpy choose body / weld, average / individual).",
+    "{yer}: birim '{d}' bu kriterde kullanılamaz; izinli: {izinli}.": "{yer}: unit '{d}' cannot be used for this criterion; allowed: {izinli}.",
+    '{yer}: tolerans kriterinde değer eksi / artı tolerans olarak girilir (alt / üst eski biçim).': '{yer}: for a tolerance criterion enter the minus / plus tolerance (lower / upper is the old format).',
+    '{yer}: bu kriter «en az» türünde; yalnız alt sınır girilir.': '{yer}: this criterion is a «minimum»; enter only the lower limit.',
+    '{yer}: bu kriter «en çok» türünde; yalnız üst sınır girilir.': '{yer}: this criterion is a «maximum»; enter only the upper limit.',
+    '{yer}: aralık yokken dahil bayrağı verilemez.': '{yer}: inclusive flags cannot be given without a range.',
+    '{yer}: {ad} boş ya da sıfır/pozitif sayı olmalı (işaretsiz girilir).': '{yer}: {ad} must be empty or a zero/positive number (entered without a sign).',
+    '{yer}: eksi/artı yalnız tolerans türündeki kriterde girilir.': '{yer}: minus/plus is entered only for a tolerance criterion.',
+    '{yer}: çarpan pozitif sayı olmalı.': '{yer}: the factor must be a positive number.',
+    '{yer}: çarpan ile değer birlikte girilmez; birini seçin.': '{yer}: a factor and a value cannot be entered together; choose one.',
+    # ── sayısal sipariş kararı (Plan 5c-4a) ──
+    'Sayısal karar değeri biçimi geçersiz.': 'The numerical decision value has an invalid format.',
+    "Bilinmeyen kontrol '{d}'.": "Unknown check '{d}'.",
+    'sayısal değer': 'numerical value',
+    # ── sayısal motor (Plan 5c-4b) ──
+    'standartta değer yok': 'no value in the standard',
+    'Siparişe özel sayısal karar bozuk (kayıt elle değiştirilmiş olabilir); «Sipariş kararlarını temizle» ile silip yeniden cevaplayın.': 'An order-specific numerical decision is corrupt (the record may have been edited by hand); delete it with «Clear order decisions» and answer again.',
+    '«{k}» / {kr}, Kalem {no}: şartnameler farklı değer veriyor: {a}': '«{k}» / {kr}, Item {no}: the specifications give different values: {a}',
+    '{atif}: «{ad}» maddesi {{kalem}} için uygulanmadı: kalemin dış kaplaması {std} değil.': '{atif}: the «{ad}» clause was not applied to {{kalem}}: the external coating of the item is not {std}.',
+    '{atif}: «{ad}» {{kalem}} için siparişte girilen toplam kaplama kalınlığı geçerli; madde uygulanmadı.': '{atif}: for «{ad}» {{kalem}} the total coating thickness entered in the order applies; clause not applied.',
+    '{atif}: «{ad}» {{kalem}} için siparişte girilen kat kalınlıkları geçerli; madde uygulanmadı.': '{atif}: for «{ad}» {{kalem}} the coat thicknesses entered in the order apply; clause not applied.',
+    "{d}: standart değer kalemin DN'ine ve kalınlık sınıfına (n / v) göre siparişte hesaplanır.": "{d}: the standard value is calculated in the order from the item's DN and thickness class (n / v).",
+    "«{ad}» {{kalem}}: eksi tolerans standarttan küçük olduğu için artı tolerans API 5L Table 11 dipnot a'ya göre bant genişliği korunacak kadar büyütüldü.": '«{ad}» {{kalem}}: the minus tolerance is smaller than the standard, so the plus tolerance was increased to keep the tolerance range (API 5L Table 11 footnote a).',
+    # ── sayısal motor (kod partisi E1, 2026-12-07) ──
+    'en uçlar birleşimi, kontrol edin ⚠': 'union of the outermost limits, check ⚠',
+    "{atif}: «{ad}» {{kalem}}: tavan ({x}) API 5L'in istediği test basıncının ({y}) altında; test basıncı tavanla sınırlandı, kontrol edin.": '{atif}: «{ad}» {{kalem}}: the cap ({x}) is below the test pressure required by API 5L ({y}); the test pressure was limited to the cap, check.',
+    "«{ad}» {{kalem}}: et eksi toleransı standarttan küçük olduğu için kütle artı toleransı API 5L 9.14.2'ye göre {p} yüzde puanı büyütüldü (+%{x}).": '«{ad}» {{kalem}}: the minus wall thickness tolerance is smaller than the standard, so the plus mass tolerance was increased by {p} percentage points according to API 5L 9.14.2 (+{x} %).',
+    '«{ad}» {{kalem}}: tekil en az değer ({t}) ortalama en az değerden ({o}) büyük; şartnameyi kontrol edin.': '«{ad}» {{kalem}}: the individual minimum ({t}) is greater than the average minimum ({o}); check the specification.',
+    '{atif}: «{ad}» {{kalem}}: eski kayıt: alt sınır olarak girilmiş değer üst sınır olarak okundu — şartnameyi kontrol edin.': '{atif}: «{ad}» {{kalem}}: old record: the value entered as a lower limit was read as the upper limit — check the specification.',
+    '«{ad}» {{kalem}}: şartnameler arası aralık çakışmasında en uçlar birleşimi ({d}) uygulandı; şartnameleri kontrol edin.': '«{ad}» {{kalem}}: for the range conflict between specifications the union of the outermost limits ({d}) was applied; check the specifications.',
+    '{yer}: kesin sınır işareti doğru/yanlış olmalı.': '{yer}: the strict limit flag must be true/false.',
+    '{yer}: kesin sınır (> / <) yalnız kaplama kriterinin en az / en çok değerinde, çarpansız girilir.': '{yer}: a strict limit (> / <) is entered only for the minimum / maximum value of a coating criterion, without a multiplier.',
+    '{yer}: tavan pozitif sayı olmalı.': '{yer}: the cap must be a positive number.',
+    '{yer}: tavan («en çok … {b}») yalnız formül birimli (ör. %t) en çok değerinde, çarpansız girilir.': '{yer}: a cap («max. … {b}») is entered only for a maximum value with a formula unit (e.g. %t), without a multiplier.',
+    '{yer}: yalnız tam kalınlık işareti doğru/yanlış olmalı.': '{yer}: the full-thickness-only flag must be true/false.',
+    '{yer}: «yalnız tam kalınlık» yalnız mandrel kriterinde girilir.': '{yer}: «full thickness only» is entered only for the mandrel criterion.',
+    '{ad}: sayısal madde uygulanamıyor: {e} Şartnameler sayfasında düzeltin (kilitliyse Yönetici gerekçeyle).': '{ad}: numerical clause cannot be applied: {e} Correct it on the Specifications page (if locked, an Administrator with a reason).',
+    '{atif}: «{ad}» maddesi {{kalem}} aralığında (çap / et / kalite) değil; bu kaleme uygulanmadı.': '{atif}: the «{ad}» clause does not cover {{kalem}} (diameter / wall thickness / grade range); not applied to this item.',
+    "{atif}: «{ad}» için aynı şartnamenin {n} maddesi Kalem {no}'e uyuyor ({x}); aralıklar çakışmamalı. Şartnameyi düzeltin.": '{atif}: {n} clauses of the same specification for «{ad}» cover Item {no} ({x}); ranges must not overlap. Correct the specification.',
+    '{atif}: «{ad}» {{kalem}} için sipariş kararı geçerli; madde uygulanmadı.': '{atif}: for «{ad}» {{kalem}} the order decision applies; clause not applied.',
+    'Siparişe özel sayısal karar geçersiz: {e}': 'Order-specific numerical decision is invalid: {e}',
+    'Sipariş kararı: «{ad}» {{kalem}} için seçilen madde (kayıt {sid}, {mid}) bu siparişin seçiminde ya da kalemin aralığında yok; karar uygulanmadı.': "Order decision: the clause chosen for «{ad}» {{kalem}} (record {sid}, {mid}) is not in this order's selection or does not cover the item; decision not applied.",
+    '{atif}: «{ad}» {{kalem}} için üst öncelikli değer geçerli; madde uygulanmadı.': '{atif}: for «{ad}» {{kalem}} a higher-priority value applies; clause not applied.',
+    '{atif}: «{ad}» {{kalem}}: standartta sayısal değer yok; çarpan uygulanamadı.': '{atif}: «{ad}» {{kalem}}: the standard has no numerical value; the factor cannot be applied.',
+    '{atif}: «{ad}» {{kalem}} için sipariş kararıyla seçilen değer geçerli; madde uygulanmadı.': '{atif}: for «{ad}» {{kalem}} the value chosen by the order decision applies; clause not applied.',
+    'aralık dışı': 'out of range',
+    '✔ sıkı': '✔ stricter',
+    '⚠ gevşek': '⚠ looser',
+    '⚠ karışık (bir taraf gevşek)': '⚠ mixed (one side looser)',
+    'standartla aynı': 'same as the standard',
+    'standartta sayısal değer yok': 'no numerical value in the standard',
+    'Sayısal şartname değerleri dokümana uygulanmamış (olustur sayısal kancasız çağrıldı). Bu bir program hatasıdır, lütfen bildirin.': 'Numerical specification values were not applied to the document (olustur was called without the numerical hook). This is a program error, please report it.',
+    '{atif}: «{ad}» sayısal değeri kabul metni «yerine geçer» maddesiyle değiştiği için satırda görünmez; kalem tablolarındaki değerleri kontrol edin.': '{atif}: the «{ad}» numerical value is not visible in the row because the acceptance text was replaced by a «replaces» clause; check the values in the item tables.',
+    'Sayısal değer çakışması': 'Numerical value conflict',
+    "{ad} (eski)": "{ad} (old)",
+    "{yer}: eksi ya da artı toleranstan en az biri girilmeli.": "{yer}: at least one of the minus or plus tolerance must be entered.",
+    "{yer}: birim '{b}' kanonik yazımda değil (izinli: {izinli}){o}; Şartnameler sayfasında maddeyi açıp kaydedin (kilitliyse Yönetici gerekçeyle).": "{yer}: unit '{b}' is not in canonical form (allowed: {izinli}){o}; open and save the clause on the Specifications page (if locked, an Administrator with a reason).",
+    " — «{d}» olmalı": " — should be «{d}»",
+    # ── Plan 5c-4c: sayısal madde penceresi, çakışma penceresi, katalog İngilizcesi ──
+    "«{ad}» için {a} ve {b} maddeleri aynı kalemlere uyabilir: çap / et / kalite aralıkları çakışmamalı.": "«{ad}»: clauses {a} and {b} can apply to the same items: their diameter / wall thickness / grade ranges must not overlap.",
+    "Tolerans: nominale göre − / + sapma (dar bant sıkı)": "Tolerance: minus / plus deviation from nominal (narrow band is tighter)",
+    "En az: alt sınır (büyük değer sıkı)": "Minimum: lower limit (larger value is tighter)",
+    "En çok: üst sınır (küçük değer sıkı)": "Maximum: upper limit (smaller value is tighter)",
+    "Aralık: alt ve üst sınır (dar aralık sıkı)": "Range: lower and upper limit (narrow range is tighter)",
+    "Yönsüz: değer yazılır, standartla kıyas yapılmaz": "Non-directional: the value is written, no comparison with the standard",
+    "{d}: standart değer kalemin çap / et / kalitesine göre siparişte hesaplanır.": "{d}: the standard value is calculated in the order from the item's diameter / wall thickness / grade.",
+    "{d}: standartta bu programın okuyabildiği sayısal değer yok (kıyas yapılmaz).": "{d}: the standard has no numerical value this program can read (no comparison).",
+    "sınıf {s}: {d}": "class {s}: {d}",
+    "Standart değerin katı (çarpan) olarak gir": "Enter as a multiple of the standard value (multiplier)",
+    "oran (örn. 0,75)": "ratio (e.g. 0.75)",
+    "Standart kalır": "Standard value stays",
+    "Sınırsız": "Unlimited",
+    "virgülle ayırın (örn. X60M, X70M); boş = tüm kaliteler": "separate with commas (e.g. X60M, X70M); empty = all grades",
+    "Çarpan (standart değerin katı)": "Multiplier (multiple of the standard value)",
+    "Açıklama (TR, isteğe bağlı)": "Description (TR, optional)",
+    "Açıklama (EN, isteğe bağlı)": "Description (EN, optional)",
+    "Eksi tolerans (işaretsiz)": "Minus tolerance (unsigned)",
+    "Artı tolerans (işaretsiz)": "Plus tolerance (unsigned)",
+    "Boş uç": "Empty side",
+    "Kalite (isteğe bağlı)": "Grade (optional)",
+    "sınırsız": "unlimited",
+    "std.": "std.",
+    "eksi": "minus",
+    "artı": "plus",
+    "boş: «Boş uç» seçimine göre": "empty: according to the «Empty side» choice",
+    "dahil": "inclusive",
+    "en az (boş = açık uç)": "min (empty = open end)",
+    "en çok (boş = açık uç)": "max (empty = open end)",
+    "Standart değer örneği: {d}": "Standard value example: {d}",
+    "Çarpan": "Multiplier",
+    "Eksi tolerans": "Minus tolerance",
+    "Artı tolerans": "Plus tolerance",
+    "Et": "Wall thickness",
+    "{b} (eski)": "{b} (old)",
+    "Çarpan için standart değerin katını (oran) girin.": "Enter the multiple (ratio) of the standard value for the multiplier.",
+    "«{kontrol}» / {kriter}, Kalem {no} (Ø {D} × {t} mm, {grade}): şartnameler farklı değer veriyor. Hangisi geçerli olsun?": "«{kontrol}» / {kriter}, Item {no} (Ø {D} × {t} mm, {grade}): the specifications give different values. Which one should apply?",
+    "Kendi değerim (yalnız bu kalem için):": "My own value (for this item only):",
+    # V-5c4d-9 (karar 2026-12-09, kp-k0): kararın kapsamı; sınıflı boru kararı
+    "Karar aynı çap / et / kalitede ve {s} kaplama sınıfındaki kalemlere uygulanır.":
+        "The decision applies to items of the same diameter / wall thickness / grade and coating "
+        "class {s}.",
+    "Karar aynı çap / et / kalitedeki sınıfsız kaplamalı kalemlere uygulanır.":
+        "The decision applies to items of the same diameter / wall thickness / grade with an "
+        "unclassified coating.",
+    "Karar aynı çap / et / kalitedeki tüm kalemlere uygulanır (kaplama sınıfından bağımsız).":
+        "The decision applies to all items of the same diameter / wall thickness / grade "
+        "(regardless of coating class).",
+    "«{ad}» sipariş kararı kaplama sınıfına göre ({s}) kaydedilmiş; boru kriterinde karar "
+    "sınıftan bağımsızdır. «Sipariş kararlarını temizle» ile silip yeniden cevaplayın.":
+        "The order decision for «{ad}» was saved per coating class ({s}); for pipe criteria the "
+        "decision is independent of class. Delete it with «Clear order decisions» and answer again.",
+    "Geçerli kodlar: {kodlar}. Birden çok kod eğik çizgiyle («W/R»); yüzde: «W x 10%».": "Valid codes: {kodlar}. Separate several codes with a slash («W/R»); percentage: «W x 10%».",
+    "Denetim kodu boş.": "Inspection code is empty.",
+    "Geçersiz denetim kodu: «{k}». Geçerli kodlar: {kodlar}; yüzde: «W x 10%».": "Invalid inspection code: «{k}». Valid codes: {kodlar}; percentage: «W x 10%».",
+    "Yüzde 1 ile 100 arasında olmalı: «{k}».": "Percentage must be between 1 and 100: «{k}».",
+    "«{k}» kodu birden çok kez yazılmış.": "Code «{k}» is written more than once.",
+    "3rd Party denetimi": "3rd Party inspection",
+    "müşteri denetimi": "Company inspection",
+    "Firma denetimi": "Manufacturer inspection",
+    "3rd Party": "3rd Party",
+    "Müşteri denetimi": "Company inspection",
+    "ITP: Firma · 3rd Party · Müşteri (Company); KP: 3rd Party": "ITP: Manufacturer · 3rd Party · Company; KP: 3rd Party",
+    # ── Plan 5d-2: tablette ITP / KP düzenleme (app/itp/duzenleme.py, sunucu) ──
+    "Form bir nesne olmalı.": "The form must be an object.",
+    "Başlık alanları geçersiz (müşteri adı belge adından üretilir).":
+        "Header fields are invalid (the customer name is taken from the document name).",
+    "Kayıt onaylandı / revize edildi; artık düzenlenemez.":
+        "The record has been approved / revised; it can no longer be edited.",
+    "Geçersiz cevap seçeneği.": "Invalid answer option.",
+    "Cevap metni boş olamaz.": "The answer text cannot be empty.",
+    "Bu dokümanın dilindeki metin:": "Text in the language of this document:",
+    "Kendi değer alanları geçersiz.": "Your own value fields are invalid.",
+    "Cevap biçimi geçersiz.": "The answer format is invalid.",
+    "Soru değişti (form ya da kayıt değişmiş olabilir); «Oluştur»a yeniden basın.":
+        "The question has changed (the form or the record may have changed); press «Generate» again.",
+    "Evet": "Yes",
+    "Satır {d}: kalem bir nesne olmalı.": "Row {d}: the item must be an object.",
+    "Satır {d}: bilinmeyen kalem alanı: {a}": "Row {d}: unknown item field: {a}",
+    "Bilinmeyen form alanı: {a}": "Unknown form field: {a}",
+    "Bilinmeyen şablon: {s!r}": "Unknown template: {s!r}",
+    "Kalem listesi en az bir kalem içermeli.": "The item list must contain at least one item.",
+    "«Denetim yok» yalnız 3rd Party ve müşteri denetimi sütunlarında seçilir.": "«No inspection» can only be selected in the 3rd Party and customer inspection columns.",
+    "Sipariş geneli denetim kodları tablette eklenemez ya da değiştirilemez; masaüstünde «Denetim kodları…» ile düzeltin.": "Order-wide inspection codes cannot be added or changed on the tablet; correct them on the desktop with «Inspection codes…».",
+    "Düzeltilecek satır geçersiz.": "The row to correct is invalid.",
+    "Düzeltme bilgisi geçersiz.": "The correction data is invalid.",
+    "Düzeltilecek satır bulunamadı; «Oluştur»a yeniden basın.": "The row to correct was not found; press «Generate» again.",
+    "Bu sütun düzeltilemez: {s}": "This column cannot be corrected: {s}",
+    "Kaydetmek için soruyu cevaplayın, sonra «Kaydet»e yeniden basın.": "To save, answer the question, then press «Save» again.",
+    # V-KP-74 (karar 2026-12-09, kp-k0): Kaydet önce önizleme gösterir
+    "Önizlemeyi kontrol edip yeniden «Kaydet»e basın.": "Check the preview, then press «Save» again.",
+    "Önizleme oluşturuldu; kaydedilmedi. Önizlemeyi kontrol edip yeniden «Kaydet»e basın.":
+        "Preview created; not saved. Check the preview, then press «Save» again.",
+    "Uygula": "Apply",
+    "Form": "Form",
+    "Sayfa önizlemesi": "Page preview",
+    "Sayfa önizlemesi oluşturulamadı": "The page preview could not be created",
+    "Önizleme için «Oluştur»a basın.": "Press «Generate» for the preview.",
+    "Satır {d}: '{a}' alanı geçersiz türde.": "Row {d}: the field '{a}' has an invalid type.",
+    "'{a}' alanı tabletten gönderilemez (kayıt durumu yalnız onay / yeni rev akışıyla değişir).":
+        "The field '{a}' cannot be sent from the tablet (the record status changes only through approval / new rev).",
+    "Bu soru tablette henüz sorulamıyor; kaydı masaüstünde açıp «Oluştur»da cevaplayın.":
+        "This question cannot be asked on the tablet yet; open the record on the desktop and answer it in «Generate».",
+    "Bu ITP adresi {y} yöntemini kabul etmez.": "This ITP address does not accept the {y} method.",
+    "İstekte bilinmeyen alan: {a}": "Unknown field in the request: {a}",
+    # tablet ITP düzenleyicisi (tablet/web/app.js)
+    "+ Yeni ITP / KP": "+ New ITP / QP",
+    "— seçin —": "— select —",
+    "ITP / KP düzenle": "Edit ITP / QP",
+    "Yeni ITP / KP": "New ITP / QP",
+    "Önizleme güncel değil — «Oluştur»a basın.": "The preview is out of date — press «Generate».",
+    "Aktif müşteri yok. Önce masaüstünden müşteri ekleyin.": "There is no active customer. Add a customer on the desktop first.",
+    "{ad} (pasif)": "{ad} (inactive)",
+    "{ad} müşterisinin varsayılan şartnameleri seçilsin mi?": "Select the default specifications of customer {ad}?",
+    "Belgede yazacak ad": "Name on the document",
+    "Şablon": "Template",
+    "Kalem {no}": "Item {no}",
+    "Kalem {no} silinsin mi?": "Delete item {no}?",
+    "Kalem no": "Item no",
+    "Kaplama sınıfı": "Coating class",
+    "Kaplama kalınlığı (mm)": "Coating thickness (mm)",
+    "boş = standart en düşük (sınıf 1): {mm} mm": "empty = standard minimum (class 1): {mm} mm",
+    "boş = standart en düşük (sınıf 1)": "empty = standard minimum (class 1)",
+    "Kaplama standardı": "Coating standard",
+    "boş = standart en düşük (Tablo 3 n): {mm} mm": "empty = standard minimum (Table 3 n): {mm} mm",
+    "boş = standart en düşük (Tablo 3 n; DN girin)": "empty = standard minimum (Table 3 n; enter DN)",
+    "Epoksi kat kalınlıkları (µm)": "Epoxy coat thicknesses (µm)",
+    "boş = standart (ISO 21809-2 Tablo 4); ör. 50 + 300":
+        "empty = standard (ISO 21809-2 Table 4); e.g. 50 + 300",
+    "İç kaplama": "Internal coating",
+    "+ Kalem ekle": "+ Add item",
+    "Yürürlükte şartname yok.": "There is no specification in force.",
+    "Şartname kaydı {id} (yürürlükte değil)": "Specification record {id} (not in force)",
+    "Bu dokümanın dili: {dil} — cevabı bu dilde yazın.": "Language of this document: {dil} — write the answer in this language.",
+    "İngilizce": "English",
+    "Türkçe": "Turkish",
+    "Cevapla": "Answer",
+    "Tam sayı girin.": "Enter a whole number.",
+    "Soru cevaplanmadı; doküman oluşturulmadı.": "The question was not answered; the document was not generated.",
+    "Oluşturuluyor…": "Generating…",
+    "Doküman oluşturuldu.": "Document generated.",
+    "Kaydedildi.": "Saved.",
+    "Soru değişti (kayıt değişmiş olabilir); işlemi yeniden başlatın.":
+        "The question changed (the record may have changed); start the operation again.",
+    "Rev sayısal; yeni rev otomatik verilir (elle girilmez).":
+        "The rev is numeric; the new rev is assigned automatically (it is not entered by hand).",
+    "Taslak silinirken gerekçe gönderilmez.": "No reason is sent when deleting a draft.",
+    "Sunucuya ulaşılamıyor; işlem yapılmadı.": "Cannot reach the server; nothing was done.",
+    "İşleniyor…": "Processing…",
+    "Onay tarihi": "Approval date",
+    "Onay tarihini seçin.": "Select the approval date.",
+    "Onaylanmadı; hiçbir şey değişmedi.": "Not approved; nothing was changed.",
+    "{d} Rev.{d2} için yeni rev açılsın mı? Taslaksa bu revizyon kilitlenir (revize).":
+        "Open a new rev for {d} Rev.{d2}? If it is a draft, this revision is locked (revised).",
+    "Bu işlem geri alınamaz (değişiklik kaydında kalır).": "This cannot be undone (it stays in the change log).",
+    "Silme bilgileri (sürüm, gerekçe) istek gövdesinde gönderilir.":
+        "Deletion details (version, reason) are sent in the request body.",
+    "Kaydedildi; güncel form okunamadı, düzenleyiciyi yeniden açın.":
+        "Saved; the current form could not be read, reopen the editor.",
+    "Güncel kayıt yüklendi; değiştirdiğiniz alanlar korundu, soru cevaplarınız yeniden sorulabilir.":
+        "The current record was loaded; the fields you changed were kept, your answers may be asked again.",
+    "Mandrel çapı 1 ile {agb} arasında tam sayı olmalı.": "The mandrel diameter must be a whole number between 1 and {agb}.",
+    # 2026-12-07 kod partisi E2b: çarpan uyarısı (V-KP-21)
+    "(standart değer × %{y})": "(standard value × {y}%)",
+    "Büyük çarpan": "Large multiplier",
+    "Çarpan {c}: değer standart değerin {c} katı olur (standart değer × %{y}).\n"
+    "Çarpan oran olarak yazılır; standart değerin yarısı için 0,5 yazın.\n\n"
+    "Bu çarpanla kaydedilsin mi?":
+        "Multiplier {c}: the value becomes {c} times the standard value (standard value × {y}%).\n"
+        "The multiplier is entered as a ratio; for half of the standard value enter 0.5.\n\n"
+        "Save with this multiplier?",
+    # 2026-12-07 (E2b): şartnamenin müşteri bağı (V-5c4c-10, V-5d2-23)
+    "Bu müşterinin yürürlükte şartnamesi yok.": "This customer has no specification in force.",
+    "Bu siparişin müşterisine ait olmayan şartname seçili: {liste}. Seçimden çıkarın; "
+    "kayıt bu haliyle kaydedilemez.":
+        "A specification that does not belong to this order's customer is selected: {liste}. "
+        "Remove it from the selection; the record cannot be saved like this.",
+    "Önce müşteriyi seçin: siparişte yalnız müşterinin şartnameleri seçilebilir.":
+        "Select the customer first: only the customer's specifications can be selected in an order.",
+    "⚠ {ad} (bu siparişin müşterisine ait değil; kaldırın)":
+        "⚠ {ad} (does not belong to this order's customer; remove it)",
+    "{n} şartname bu müşteriye ait; silinemez, pasife alın.":
+        "{n} specification(s) belong to this customer; it cannot be deleted, set it to passive.",
+    "Şartname kaydı {kid} okunamadı (bozuk JSON: {e}); şema 11 göçü yapılamadı.":
+        "Specification record {kid} could not be read (corrupt JSON: {e}); schema 11 migration failed.",
+    "Müşteri kaydı {kid} okunamadı (bozuk JSON: {e}); şema 11 göçü yapılamadı.":
+        "Customer record {kid} could not be read (corrupt JSON: {e}); schema 11 migration was not performed.",
+    "Müşteri kaydı {kid}: varsayılan şartname listesi biçimi geçersiz; şema 11 göçü yapılamadı.":
+        "Customer record {kid}: default specification list format is invalid; schema 11 migration was "
+        "not performed.",
+    "Mandrel çapı (mm, tam sayı; en çok {ust}; hesaplanan sınır {agb}, API 5L 10.2.4.6.2):":
+        "Mandrel diameter (mm, whole number; max. {ust}; calculated limit {agb}, API 5L 10.2.4.6.2):",
+    "Denetim ayarı uygulanmadı; belge oluşturulamadı.":
+        "Inspection setting not applied; the document could not be generated.",
+    "tavan («en çok … mm»)": "ceiling («max. … mm»)",
+    "kesin sınır (> / <)": "strict limit (> / <)",
+    "yalnız tam kalınlık": "full thickness only",
+    "Geçersiz kalan alan": "Field no longer valid",
+    "{hata}\n\nPencerede görünmeyen şu alanlar yeni birim / çarpan / kriterle geçersiz: {alanlar}.\n"
+    "Bu alanlar bırakılıp madde kaydedilsin mi?":
+        "{hata}\n\nThese fields, not shown in the window, are invalid with the new unit / multiplier / "
+        "criterion: {alanlar}.\nDrop these fields and save the item?",
+    "Şartname kaydı {kid} bir sözlük değil; şema 11 göçü yapılamadı.":
+        "Specification record {kid} is not a dictionary; schema 11 migration failed.",
+    "Müşteri kartına bu arada {n} şartname bağlandı (başka bir cihaz); kart silinmedi. "
+    "Liste yenilendi.":
+        "Meanwhile {n} specification(s) were bound to the customer card (another device); "
+        "the card was not deleted. The list was refreshed.",
+    "Müşteri kartı başka bir cihazda silinmiş; liste yenilendi.":
+        "The customer card was deleted on another device; the list was refreshed.",
+    "Müşteri kimliği pozitif tam sayı olmalı.": "Customer id must be a positive integer.",
+    "Başka revizyonu olan şartnamenin müşterisi değiştirilemez (müşteri bütün ailenindir).":
+        "The customer of a specification with other revisions cannot be changed "
+        "(the customer belongs to the whole family).",
+    "Yeni rev kaynağın müşterisini taşır; müşteri değiştirilemez.":
+        "A new rev carries the customer of its source; the customer cannot be changed.",
+    "Şartnamenin müşterisini seçin: her şartname tek bir müşteriye aittir ve yalnız o müşterinin "
+    "siparişlerinde seçilebilir.":
+        "Select the specification's customer: every specification belongs to one customer and "
+        "can only be selected in that customer's orders.",
+    "Seçilen müşteri kartı yok (silinmiş ya da birleştirilmiş olabilir); müşteriyi yeniden seçin.":
+        "The selected customer card does not exist (it may have been deleted or merged); "
+        "select the customer again.",
+    "{d} zaten {ad} müşterisine ait; müşteri yalnız müşterisiz şartnameye atanır.":
+        "{d} already belongs to customer {ad}; a customer is only assigned to a specification "
+        "without a customer.",
+    "Müşteriyi ata": "Assign customer",
+    "Müşterisiz şartnamenin bütün revizyonlarını seçili müşteriye bağlar":
+        "Binds all revisions of the specification without a customer to the selected customer",
+    "⚠ Bu şartnamenin müşterisi yok; hiçbir siparişte seçilemez. Müşteriyi seçip «Müşteriyi ata»ya "
+    "basın.":
+        "⚠ This specification has no customer; it cannot be selected in any order. "
+        "Select the customer and press \"Assign customer\".",
+    "— müşteri seçin —": "— select customer —",
+    "(müşteri kartı {id} yok)": "(customer card {id} missing)",
+    "Önce listeden müşteriyi seçin.": "Select the customer from the list first.",
+    "⚠ Müşteri yok": "⚠ No customer",
+    "{d} şartnamesinin bütün revizyonları {ad} müşterisine atansın mı? Sonra yalnız {ad} "
+    "siparişlerinde seçilebilir; müşteri buradan yeniden değiştirilemez.":
+        "Assign all revisions of specification {d} to customer {ad}? It can then only be selected "
+        "in {ad} orders; the customer cannot be changed here again.",
+    "Müşteri atanamadı": "Customer could not be assigned",
+    # ── kod partisi G: kaplama standardı sütunu, şema 12 göçü ──
+    "kayıt, kalem ya da sipariş kararı listesi biçimsiz":
+        "record, item or order decision list is malformed",
+    "ITP kaydı {kid} okunamadı ({e}); şema 12 göçü yapılamadı.":
+        "ITP record {kid} could not be read ({e}); schema 12 migration was not performed.",
+    "{AD}: koşullu referans satırları listenin sonunda olmalı ({d})":
+        "{AD}: conditional reference lines must be at the end of the list ({d})",
+    "Ekstrüzyon yöntemi tanımsız: {y} (seçenekler: {s})":
+        "Undefined extrusion method: {y} (options: {s})",
+    "Firma üretim yöntemleri kaydı okunamadı ({e}). Yönetici: YÖNETİM → Firma Bilgileri'nden "
+    "yeniden kaydedin.":
+        "The company production methods record could not be read ({e}). Administrator: save it "
+        "again under ADMINISTRATION → Company Details.",
+    "{yer}: ekstrüzyon parçası her yöntem için metin içermeli ({p!r})":
+        "{yer}: the extrusion part must contain a text for each method ({p!r})",
+    "{atif}: «{ad}» uygulanmadı: firmanın ekstrüzyon yöntemi {y}; belgede yalnız o yöntemin "
+    "soyulma satırı var (Firma Bilgileri).":
+        "{atif}: «{ad}» not applied: the company's extrusion method is {y}; the document contains "
+        "only that method's peel strength row (Company Details).",
+    "sarma (side extrusion)": "side extrusion (wrap)",
+    "Ekstrüzyon yöntemi (DIN 30670-1)": "Extrusion method (DIN 30670-1)",
+    "hortum (annular / crosshead extrusion)": "annular / crosshead extrusion",
+    # ── kod partisi H: sipariş geneli denetim kodu ──
+    "Denetim kodları…": "Inspection codes…",
+    "Denetim yok (varsayılanı uygulama)": "No inspection (do not apply the default)",
+    "Sütunlar kaldırılırsa girilen 3rd Party / müşteri denetim kodları silinir. Devam edilsin mi?":
+        "If the columns are removed, the 3rd Party / Company inspection codes entered will be deleted. Continue?",
+    "Denetim kodları": "Inspection codes",
+    "Sipariş geneli denetim kodu: uygulanmaz olmayan her satıra yazılır; önizlemede «Hücreyi düzelt…» ile satır bazında değiştirilir.":
+        "Order-wide inspection code: written to every row that is not marked not applicable; change it per row in the preview with «Correct cell…».",
+    "3rd Party ve Müşteri denetimi sütunlarını ekle": "Add the 3rd Party and Company inspection columns",
+    "Sipariş geneli 3rd Party / müşteri denetim kodu verilmiş, ancak bu Kalite Planı'nda denetim sütunları eklenmemiş; Excel'e yansımaz. «Denetim kodları…» ile sütunları ekleyin.":
+        "An order-wide 3rd Party / Company inspection code was given, but this Quality Plan has no inspection columns, so it does not appear in the Excel file. Add the columns with «Inspection codes…».",
+    "Sipariş düzeltmesi: müşteri denetimi kodu verilmiş, ancak bu Kalite Planı'nda müşteri denetimi sütunu eklenmemiş; Excel'e yansımaz. «Denetim kodları…» ile sütunları ekleyin.":
+        "Order correction: a Company inspection code was given, but this Quality Plan has no Company inspection column, so it does not appear in the Excel file. Add the columns with «Inspection codes…».",
 }

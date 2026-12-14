@@ -20,11 +20,38 @@ Yönetici yine de giremiyorsa (şifre unutuldu vb.) bu bilgisayarda **`Yonetici 
 gelen girişlerde aynı kural cihaza (IP) da uygulanır (en fazla 60 dk), böylece farklı
 kullanıcı adları denenerek kilit atlatılamaz.
 
+**Yeni cihaz onayı (2026-11-26):** bir kullanıcı bir tablette **ilk kez** giriş yaptığında tablet
+"Bu cihaz ilk kez kullanılıyor" der ve 6 haneli bir **kod** gösterir. Onayı yalnız **Yönetici** verir:
+
+- masaüstü program bir Yönetici oturumuyla açıksa "**ali** (Düzenleyici) yeni bir cihazdan giriş yapmak
+  istiyor ... Tablette görünen kod: 482 913" penceresi çıkar; kod tablettekiyle aynıysa **Onayla**;
+- ya da başka, zaten onaylı bir tablette oturum açmış Yönetici ekranın üstündeki "**1 cihaz onay
+  bekliyor**" şeridine dokunup kodu karşılaştırarak onaylar.
+
+Onaydan sonra tablet kendiliğinden açılır; o cihaz bir daha onay istemez. Aynı tablete başka biri
+girerse onun ilk girişi de onay ister (Yönetici dahil herkes). **30 gün** kullanılmayan cihaz yeniden
+onay ister. Masaüstünde Yönetim > **Cihazlar** sayfası bekleyen talepleri ve onaylı cihazları listeler;
+kaybolan / çalınan tableti oradan **Kaldır** (o tabletteki oturum hemen kapanır). Program bu sürüme
+ilk kez yükseltildiğinde bütün tablet oturumları kapanır ve her tablet bir kez onay ister.
+
+Ek güvenlik kuralları (2026-11-26):
+- Yönetici **kendi** yeni tabletini başka bir tabletten onaylayamaz; kendi talebi tablet panelinde
+  görünür ama yalnız **masaüstü programından** onaylanır.
+- Aynı kişi 60 sn içinde yeniden giriş yaparsa aynı tablet **aynı kodu** gösterir (yeni talep açılmaz);
+  60 sn dolmadan başka bir tabletten giriş "… bekleyin" der.
+- Reddedilen tablet **15 dk** yeni talep açamaz; ekranda kalan süre yazar.
+- Yönetici bir kullanıcının **şifresini sıfırlarsa** o kullanıcının onaylı tabletleri de düşer; her
+  tablet bir sonraki girişte yeniden onay ister. Şifre ele geçirildiyse sıfırlamak yeterlidir. Kişinin
+  kendi şifresini değiştirmesi tabletlerini düşürmez.
+
 ## 1. Bilgisayar (bir kez)
 
 1. Masaüstü programı açın. İlk açılışta **yönetici hesabı** oluşturulur (şifre en az 8
    karakter). Veritabanı yeni sürüme yükseltilir; önce `yedek/kalite_SEMA1_YEDEK_*.db` alınır.
 2. Yönetim > **Kullanıcılar** sayfasından tableti kullanacak kişileri ekleyin (rol seçerek).
+   Tablet arayüzü, kullanıcının kayıtlı dilinde (Türkçe / İngilizce) açılır; menünün altındaki
+   dil düğmesi ("English" / "Türkçe") kullanıcının kendi dilini değiştirir (masaüstünde de geçerli).
+   Kayıt tarihleri dile göre gösterilir (Türkçe GG.AA.YYYY, İngilizce 25 Nov 2026). Giriş ekranı o cihazda en son kullanılan dille açılır.
 3. Wi-Fi ağını **Özel** yapın: Ayarlar > Ağ ve İnternet > Wi-Fi > *ağ adı* > Ağ profili türü: Özel.
 4. PowerShell'i **Yönetici olarak çalıştır** ile açıp:
    `powershell -ExecutionPolicy Bypass -File "D:\PROGRAMLARIM\QUALITY PROGRAM\tools\tablet_guvenlik_duvari.ps1"`
@@ -47,7 +74,8 @@ Pencere açık kaldığı sürece tablet bağlanabilir.
    (sunucu artık HTTPS olduğundan tarayıcıdan indirme sertifika uyarısı verir; kablo önerilir).
 2. Dosyaya dokunup kurun ("bilinmeyen kaynaklar" iznini verin). Eski 0.1 sürümü varsa üzerine kurulur.
 3. **Kalite YS**'yi açın > sunucu adresini `https://…` olarak girin > **Kaydet ve bağlan**.
-4. Giriş ekranında kendi kullanıcı adınız ve şifrenizle girin.
+4. Giriş ekranında kendi kullanıcı adınız ve şifrenizle girin. İlk girişte görünen kodu Yöneticiye
+   onaylatın (yukarıdaki "Yeni cihaz onayı").
 
 **Sertifika sabitleme:** APK yalnızca bu bilgisayarın sertifikasına güvenir (parmak izi APK'ya
 derlemede gömülür). `data/tls/` silinir ya da sertifika yenilenirse `python tools/apk_derle.py`
@@ -70,6 +98,12 @@ kendinden imzalı sertifika için bir kez uyarı gösterir; parmak izini yukarı
 | "Hesap kilitlendi; yalnız yönetici açabilir" | Yönetici: Kullanıcılar > Kilidi aç; yönetici giremiyorsa bu bilgisayarda `Yonetici Kurtarma.bat` |
 | "Kayıt siz düzenlerken başka cihazda değiştirildi" | Liste yenilenir; değişikliği güncel kayıt üzerinde tekrar yapın |
 | "Oturum süresi doldu" | Oturum 12 saat geçerli; yeniden giriş yapın |
+| Tablet kod gösterip bekliyor | Yeni cihaz: masaüstünde Yönetici oturumu açık olmalı (onay penceresi) ya da onaylı başka tablette Yönetici şeritten onaylar. Talep 10 dk geçerli; süresi dolarsa yeniden giriş yapın (yeni kod) |
+| "Cihaz onayı reddedildi" | Yönetici reddetti; yanlışlıksa 15 dk sonra yeniden giriş yapın, yeni talep açılır |
+| "Az önce başka bir cihazdan onay talebi açıldı" | Aynı kullanıcı 60 sn içinde ikinci tabletten giriş yaptı; yazan süre kadar bekleyip yeniden deneyin |
+| "Program güncellendi: tablet sunucusunu kapatıp yeniden açın" | Masaüstü program güncellenip veritabanını yükseltti; bilgisayarda `Tablet Sunucusu` penceresini kapatıp yeniden açın. **Program güncellemesinden sonra tablet sunucusu her zaman yeniden başlatılmalıdır** (eski sürüm açık kalırsa yeni güvenlik kuralları devreye girmez) |
+| "Tablet uygulaması güncel değil" | Eski arayüz önbellekte: sayfayı yenileyin / APK'yı güncelleyin |
+| Tablet birden giriş ekranına döndü | Cihaz Cihazlar sayfasından kaldırılmış olabilir; yeniden girişte onay ister |
 | Masaüstünde "Ekran kilitlendi" | 5 dk işlem yapılmadı; kendi şifrenizi girin (açık düzenleme penceresi yerinde durur). "Programı kapat" açık pencereleri kaydetmeden kapatır |
 
 **Bilgisayardan ayrılırken Windows oturumunu da kilitleyin (Win+L):** program kendi ekranını
@@ -78,6 +112,12 @@ kilitlese de, açık Windows oturumunda veritabanı dosyasına ve kurtarma arac�
 ## Geliştirici notları
 
 - Kimlik: `app/kimlik.py` (scrypt şifre özeti, kilit, oturum jetonu — yalnız özeti saklanır).
+- Cihaz eşleme: `app/cihaz.py` (Qt'siz). Giriş gövdesi `{ad, sifre, cihaz, cihaz_adi}`; yeni cihazda
+  202 `{durum: "onay_bekliyor", kod, bekleme, gecerlilik_sn}`, tablet `GET /api/cihaz/bekleme`
+  (`X-Bekleme: <jeton>`) ile sorar (bekliyor / onayli + jeton / reddedildi, süre dolunca 410).
+  Yönetici: `GET /api/cihazlar`, `POST /api/cihazlar/<id>/onayla|reddet` `{kod}` (kod farklıysa 409,
+  rol 403; Yönetici kendi talebinde 403). 60 sn içinde ikinci talep / ret sonrası 15 dk: 429 + `kalan_sn`.
+  Anahtar ve bekleme jetonu yalnız SHA-256 özetiyle saklanır.
 - Sunucu: `app/sunucu.py` — `POST /api/giris` → jeton; diğer istekler `Authorization: Bearer`.
   Yazma: `POST /api/{bölüm}`, `PUT/DELETE /api/{bölüm}/{id}` (Düzenleyici+; `surum` ile
   iyimser kilit, eskiyse 409). Güvenlik başlıkları (CSP, nosniff, frame-ancestors), gövde ≤ 1 MB.

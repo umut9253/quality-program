@@ -10,25 +10,31 @@ seçilen yürürlükteki şartname revizyonlarının maddelerini uygular:
   arkasına, "yerine" yerine; kabulün atıf parçasına "<Ş.n> <kaynak>" eklenir;
 - metin maddesi sütunun yerine geçer; uygulanmaz satırları gerekçeyle işaretler (Excel'de çıkar);
   yeni bölümlü ek satır kontrolün bölümünden sonra yeni bölüm açar.
+- sayısal madde (Plan 5c-4b): değeri olustur'da `sayisal.hazirla` kancasıyla BoruSonucu'na yazılmış
+  olmalı (burada yeniden çözülüp karşılaştırılır; değilse program hatası); satıra Iz(etki="sayisal",
+  sütun = kriter, kıyas) ve kabul atıfına "<Ş.n> <kaynak>" eklenir, çözümün notları eklenir.
 Uygulanamayan her madde UygulamaHatasi, soru (CakismaSorusu / CeviriSorusu) ya da Not üretir.
 """
 import dataclasses
 import re
 
+from app.itp import denetim_kodu as DK
+from app.itp import kaplama as KAPL
 from app.itp.dokuman import Bolum, Denetim, Iz, KalemTablosu, Metin, Not, Sartname, Satir
-from app.itp.karar import MANDREL_SUTUN
+from app.itp.karar import MANDREL_SUTUN, SAYISAL_SUTUN
 from app.itp.kontrol import KONTROLLER
-from app.itp.olustur import ayrilmis_bolumler, numaralari_sirala
+from app.itp.olustur import ayrilmis_bolumler, numaralari_sirala, sablon_modulu
 from app.itp.sartname import (_SATIR_ADI, SATIR_ALANLARI, YURURLUKTE, SartnameHatasi,
                               madde_dogrula)
 from app.search_utils import tr_fold
-from app.dil import _
+from app.dil import _, etkin as _arayuz_dili
 
 KATMAN = {"genel": 1, "ozel": 2}
 SIPARIS = 3
 SUTUNLAR = ("karakteristik", "kabul", "frekans", "sorumlu", "kayit", "denetim")
 BIRLESEN = ("kabul", "frekans", "sorumlu", "kayit", "denetim")   # ek satırın satıra birleşen sütunları
 EKLENEBILIR = ("kabul", "frekans", "kayit", "denetim")           # "ek"; sorumlu yalnız yerine (C2)
+KALITE_DEVAM_HARIC = ("karakteristik", "sorumlu", "kabul")       # Y-1: yalnız ilk kalite satırında
 _ATIF = re.compile(r"^(Spec\. ?\d|Ş\.\d|ISO |API |EN )")
 _KALEM_EKI = re.compile(r" \((?:Kalem|Item)[^()]*\)$")
 _GOMULU_ATIF = re.compile(r"(?:Spec\. ?\d+|Ş\.\d+)[^;()]*")
@@ -77,6 +83,11 @@ class _M:
     @property
     def atif(self):
         return f"{self.etiket} {self.kaynak}".strip()
+
+
+def sartname_etiketi(n, dil):
+    """Dokümandaki n. şartnamenin etiketi; uygula ve sayısal motor (5c-4b) aynı hesabı kullanır."""
+    return f"Spec. {n}" if dil == "en" else f"Ş.{n}"
 
 
 def _aile(k):
@@ -143,6 +154,8 @@ def _ekle(std, x):
 
 
 def _sutun(s, a):
+    if a in DK.DENETIM_SUTUNLARI:
+        return getattr(s.denetim, DK.ALANLAR[a])
     return s.denetim.firma if a == "denetim" else getattr(s, a)
 
 
@@ -175,6 +188,14 @@ def _atif_topla(parcalar):
     return tam, gomulu
 
 
+def uygulanmaz_gecerli(uyg_katmanlari, diger_katmanlari):
+    """Katman kuralı (doğrulama YÜKSEK-1; tek kaynak: uygula ve sayısal motor, Y-2): kontrolün
+    uygulanmaz maddesi, aynı kontrolün diğer maddelerinin en üst katmanına eşit ya da üstteyse
+    geçerlidir (üst katmandaki başka madde uygulanmazı ezer)."""
+    uyg = list(uyg_katmanlari)
+    return bool(uyg) and max(uyg) >= max(diger_katmanlari, default=0)
+
+
 def _yeni_bolumlu(m):
     return m.madde["tur"] == "ek_satir" and bool(m.madde.get("yeni_bolum"))
 
@@ -195,8 +216,12 @@ class _Is:
 
     def __init__(self, dokuman, siparis_ozel):
         self.dil, self.sablon, self.siparis_ozel = dokuman.dil, dokuman.sablon, siparis_ozel
+        self.format = dokuman.format
         self.bolumler = [[b.no, b.baslik, list(b.satirlar)] for b in dokuman.bolumler]
         self.notlar, self._yeni = [], 0
+        self.sayisal = {}      # 5c-4b: madde anahtarı → [(kalem no, SartnameDegeri)]
+        self.kalem_sayisi = len(dokuman.kalemler)
+        self.ekstruzyon = dokuman.ekstruzyon
 
     def sonuc(self):
         return numaralari_sirala(tuple(Bolum(no, baslik, tuple(s))
@@ -238,9 +263,33 @@ class _Is:
                     n += 1
         return None
 
+    def denetim_varsayilan(self, ucuncu, musteri):
+        """V-3P-1 (d): sipariş geneli 3rd Party / müşteri denetim kodu, uygulanmaz olmayan her satıra
+        (satır istisnaları bundan sonra, üstüne işlenir). Boş kod hücreye dokunmaz."""
+        for b in self.bolumler:
+            b[2] = [s if s.uygulanmaz else dataclasses.replace(s, denetim=dataclasses.replace(
+                s.denetim, ucuncu_taraf=ucuncu or s.denetim.ucuncu_taraf,
+                musteri=musteri or s.denetim.musteri)) for s in b[2]]
+
+    def _kod_yay(self, bi, si, sutun, m, x):
+        """V-3P-5 (kullanıcı kararı): denetim kodu istisnası aynı kontrolün kalem / PSL devam
+        satırlarına ve kalite başına devam satırlarına (Y-1, kullanıcı kararı 2026-12-09) yayılır."""
+        satirlar = self.bolumler[bi][2]
+        j = si + 1
+        while j < len(satirlar) and _devam_mi(satirlar[si], satirlar[j]):
+            if not satirlar[j].uygulanmaz:
+                satirlar[j] = self._satira(satirlar[j], [(sutun, [(m, x)], [])])[0]
+            j += 1
+
     def hedefli_uygula(self, kararlar):
         """5c-3 (V-5c3-3): önizlemede yapılan satır düzeltmeleri en son ve yalnız hedef satıra
-        ("yerine geçer"; atıf korunur, devam satırlarına dokunulmaz)."""
+        ("yerine geçer"; atıf korunur). Denetim kodları (V-3P-5) kalem / PSL devam satırlarına da
+        yayılır; devam satırının kendi istisnası yayılımı ezsin diye kod kararları satır sırasıyla,
+        diğer kararlardan sonra işlenir."""
+        kod = [o for o in kararlar if o["sutun"] in DK.DENETIM_SUTUNLARI]
+        yer = {id(o): self._hedef_bul(o["kontrol"], o["satir"], o["sira"]) for o in kod}
+        kararlar = [o for o in kararlar if o["sutun"] not in DK.DENETIM_SUTUNLARI] + sorted(
+            kod, key=lambda o: yer[id(o)] if yer[id(o)] is not None else (1 << 30, 0))
         for o in kararlar:
             ad = self.ad(o["kontrol"])
             yer = self._hedef_bul(o["kontrol"], o["satir"], o["sira"])
@@ -264,13 +313,15 @@ class _Is:
             except CeviriSorusu as e:
                 e.hedef = (o["satir"], o["sira"])
                 raise
-            if not x:
+            if not x and not (o.get("yok") and o["sutun"] in DK.DENETIM_SUTUNLARI):       # «Denetim yok» boş kodla uygulanır
                 self.notlar.append(Not("karsiligi_yok", _(
                     "Sipariş düzeltmesi: «{ad}» / «{satir}» metni boş; uygulanmadı.")
                     .format(ad=ad, satir=o["satir"] or "—")))
                 continue
             s, kayip = self._satira(self.bolumler[bi][2][si], [(o["sutun"], [(m, x)], [])])
             self.bolumler[bi][2][si] = s
+            if o["sutun"] in DK.DENETIM_SUTUNLARI:
+                self._kod_yay(bi, si, o["sutun"], m, x)
             if kayip:                                  # doğrulama ORTA-2: hedefsiz yolla aynı
                 self.notlar.append(Not("atif_kaybi", _(
                     "{atif}: «{ad}» standart kabul metnindeki atıflar ({x}) yerine geçen metinle "
@@ -307,9 +358,10 @@ class _Is:
         # uygulanmaz da katmana tabi (doğrulama YÜKSEK-1): üst katmanda başka madde varsa ezilir;
         # eşit ya da üstteyse kontrolün tüm satırları (yeni bölüm satırları dahil) uygulanmaz
         # yedek satıra taşınan (başka kontrolün) maddeler satırın uygulanmazını ezemez (doğrulama O-1)
-        yerli = [m for m in diger if m.madde["kontrol"] == kontrol]
-        uyg_gecerli = bool(uyg) and (max(m.katman for m in uyg)
-                                     >= max((m.katman for m in yerli), default=0))
+        # sayısal madde yalnız bir kaleme uygulandıysa katmana girer (aralık dışı madde ezmez)
+        yerli = [m for m in diger if m.madde["kontrol"] == kontrol
+                 and (m.madde["tur"] != "sayisal" or self._sayisal_anahtari(m) in self.sayisal)]
+        uyg_gecerli = uygulanmaz_gecerli([m.katman for m in uyg], [m.katman for m in yerli])
         for m in (uyg if not uyg_gecerli else ()):
             self.notlar.append(Not("ezildi", _(
                 "{atif}: «{ad}» uygulanmaz maddesi üst öncelikli madde yüzünden uygulanmadı.")
@@ -325,12 +377,88 @@ class _Is:
         bolum = [m for m in (yerli if uyg_gecerli else diger) if _yeni_bolumlu(m)]   # doğrulama D-2
         if bolum:
             self._yeni_bolum(yerler[0][0], bolum)
+        if not uyg_gecerli:
+            self._sayisal_izler([m for m in yerli if m.madde["tur"] == "sayisal"], yerler, ad,
+                                self._baslar(kontrol))
         if uyg_gecerli:
             self._uygulanmaz(kontrol, uyg)
             for m in diger:
                 self.notlar.append(Not("ezildi", _(
                     "{atif}: «{ad}» uygulanmaz ({u}); madde Excel'e yansımaz.")
                     .format(atif=m.atif or _("Sipariş kararı"), ad=ad, u=uyg[-1].atif)))
+
+    @staticmethod
+    def _sayisal_anahtari(m):
+        return ("siparis", m.madde["kriter"]) if m.katman == SIPARIS else (m.sid, m.madde["id"])
+
+    def _kaplama_yeri(self, kriter, baslar):
+        """5c-4d: kaplama kriterinin satırı. Aynı kontrol iki standartta (ISO 21809-1 / -2) ve KP'de
+        birden çok satırda (ör. katodik ayrılma) geçer: standardın bölümü (başlıkta standart adı),
+        orada karakteristiği KRITERLER kriter adı olan satır (KP), yoksa bölümün ilk satırı.
+        Boru kriterinde ya da bölüm bulunmazsa [] (çağıran ilk satırı kullanır)."""
+        from app.itp import sayisal
+        from app.itp.kriter_katalog import SAYISAL_KRITERLER
+        std = sayisal.kaplama_standardi(kriter) if kriter in SAYISAL_KRITERLER else None
+        if std is None:
+            return []
+        desen = re.compile(re.escape(std) + r"(?!\d)")
+        bolumde = [(bi, si) for bi, si in baslar if desen.search(self.bolumler[bi][1])]
+        yol = SAYISAL_KRITERLER[kriter]["yol"]
+        adlar = {yol[3] if isinstance(yol, tuple) else None,
+                 getattr(sablon_modulu(self.sablon), "KRITER_SATIRLARI", {}).get(kriter)} - {None}
+        tam = [(bi, si) for bi, si in bolumde
+               if self.bolumler[bi][2][si].karakteristik in adlar]
+        return (tam or bolumde)[:1]
+
+    def _sayisal_izler(self, ms, yerler, ad, baslar=()):
+        """5c-4b (§3.5): değeri bir kaleme uygulanan sayısal madde satıra iz (kriter başına, kalem
+        kıyasları birleşik) ve kabul atıfına "<Ş.n> <kaynak>" ekler. Kabulü "yerine geçer" metinle
+        değişmiş satırda değer görünmez: iz yerine "ezildi" notu (V-5c4-14). Kaplama kriteri kendi
+        satırına (5c-4d, `_kaplama_yeri`)."""
+        from app.itp import sayisal
+        from app.itp.yer_tutucu import grupla, kalem_etiketi
+        dil = _arayuz_dili()
+        for m in ms:
+            uyg = self.sayisal.get(self._sayisal_anahtari(m))
+            if not uyg:
+                continue
+            yontem = KAPL.EKSTRUZYON_KRITERI.get(m.madde["kriter"])
+            if yontem is not None and self.ekstruzyon not in (None, yontem):     # V-P7-6
+                n = Not("aralik_disi", _(
+                    "{atif}: «{ad}» uygulanmadı: firmanın ekstrüzyon yöntemi {y}; belgede yalnız "
+                    "o yöntemin soyulma satırı var (Firma Bilgileri).").format(
+                        atif=m.atif or _("Sipariş kararı"), ad=sayisal.kriter_adi(m.madde["kriter"]),
+                        y=_(KAPL.EKSTRUZYON_ADLARI[self.ekstruzyon])))
+                if n not in self.notlar:
+                    self.notlar.append(n)
+                continue
+            for bi, si in self._kaplama_yeri(m.madde["kriter"], baslar) or yerler:
+                s = self.bolumler[bi][2][si]
+                if any(i.sutun == "kabul" and i.etki in ("yerine", "metin", "siparis")
+                       for i in s.izler):
+                    n = Not("ezildi", _("{atif}: «{ad}» sayısal değeri kabul metni «yerine geçer» "
+                                        "maddesiyle değiştiği için satırda görünmez; kalem "
+                                        "tablolarındaki değerleri kontrol edin.")
+                            .format(atif=m.atif or _("Sipariş kararı"), ad=ad))
+                    if n not in self.notlar:
+                        self.notlar.append(n)
+                    continue
+                izler = []
+                for kr in dict.fromkeys(sd.kriter for __, sd in uyg):
+                    liste = [(no, sd) for no, sd in uyg if sd.kriter == kr]
+                    nolar = [no for no, __ in liste]
+                    std = grupla(nolar, [sayisal.deger_metni(kr, sd.standart, dil)
+                                         for __, sd in liste], dil)
+                    if len(nolar) == 1 and self.kalem_sayisi > 1:     # hangi kalem olduğu görünsün
+                        std = f"{kalem_etiketi(nolar, dil)}: {std}"
+                    izler.append(Iz(m.etiket, m.kaynak, kr, "sayisal", std,
+                                    sayisal.kiyas_birlestir([sd.kiyas for __, sd in liste])))
+                s = dataclasses.replace(s, izler=s.izler + tuple(izler))
+                govde, atif = _ayir(s.kabul)
+                if m.atif and m.atif not in atif.split("; "):
+                    atif = f"{atif}; {m.atif}" if atif else m.atif
+                    s = dataclasses.replace(s, kabul=tuple(govde) + (Metin(atif),))
+                self.bolumler[bi][2][si] = s
 
     def _kararlar(self, kontrol, ms, ad):
         """Sütun başına (sütun, kazanan [(m, metin)], ekler [(m, metin)])."""
@@ -367,7 +495,8 @@ class _Is:
         kabulde silinen tam atıf parçaları ve ek_atiflar (silinen devam satırlarınınki)
         referansa taşınır (doğrulama ORTA-1)."""
         govde, atif = _ayir(s.kabul)
-        degerler = {a: _sutun(s, a) for a in SUTUNLAR if a != "kabul"}
+        degerler = {a: _sutun(s, a) for a in SUTUNLAR + DK.DENETIM_SUTUNLARI
+                    if a != "kabul"}
         izler, atiflar, korunan, kayip = list(s.izler), [], list(ek_atiflar), []
         for sutun, kazanan, ekler in kararlar:
             # aynı hücre daha önce değiştiyse standart, ilk izdeki metindir (Antigravity 5c-3 BULGU-03)
@@ -415,7 +544,9 @@ class _Is:
             s, kabul=tuple(govde) + ((Metin(atif),) if atif else ()),
             karakteristik=degerler["karakteristik"], frekans=degerler["frekans"],
             sorumlu=degerler["sorumlu"], kayit=degerler["kayit"],
-            denetim=dataclasses.replace(s.denetim, firma=degerler["denetim"]),
+            denetim=dataclasses.replace(s.denetim, firma=degerler["denetim"],
+                                        ucuncu_taraf=degerler["denetim_ucuncu"],
+                                        musteri=degerler["denetim_musteri"]),
             izler=tuple(izler)), kayip
 
     def _zaten_var(self, m, s, sutun, x):
@@ -452,8 +583,14 @@ class _Is:
                     "kalktı; standart metin önizlemede görünür.")
                     .format(atif=ilk.atif or _("Sipariş kararı"), ad=ad, x="; ".join(kayip))))
             return
-        for j in [si] + [j for j in devam if satirlar[j].karakteristik]:
-            satirlar[j] = self._satira(satirlar[j], kararlar)[0]
+        # Y-1 (kullanıcı kararı 2026-12-09): kalite başına devam satırı (karakteristiği boş) satıra
+        # özel hücreleri (frekans, kayıt, denetim) ilk kalite satırıyla aynı alır; ilk satırda bir kez
+        # yazılan sütunlar (karakteristik, sorumlu, genel kabul metni) tekrarlanmaz (V-KP-90)
+        kalite = [k for k in kararlar if k[0] not in KALITE_DEVAM_HARIC]
+        for j in [si] + devam:
+            k = kararlar if j == si or satirlar[j].karakteristik else kalite
+            if k:
+                satirlar[j] = self._satira(satirlar[j], k)[0]
 
     def _uygulanmaz(self, kontrol, ms):
         gerekce = "; ".join(dict.fromkeys(
@@ -494,7 +631,10 @@ def uygula(dokuman, secim, kayitlar, siparis_ozel=()):
     "siparis_ozel" listesi. Boş seçim ve boş siparis_ozel → dokuman aynen döner. Mandrel cevapları
     (V-K-2b) olustur'un işidir; burada süzülür."""
     siparis_ozel = [o for o in siparis_ozel if o.get("sutun") != MANDREL_SUTUN]
-    if not secim and not siparis_ozel:
+    ayar = DK.ayar_oku(siparis_ozel)         # sipariş geneli denetim ayarı (V-3P-1 d, V-3P-6)
+    siparis_ozel = [o for o in siparis_ozel if o.get("sutun") != DK.AYAR_SUTUN]
+    sayisal_kararlar = [o for o in siparis_ozel if o.get("sutun") == SAYISAL_SUTUN]
+    if not secim and not siparis_ozel and ayar is None:
         return dokuman
     dil = dokuman.dil
     secilen = _secim_dogrula(secim, kayitlar)
@@ -502,7 +642,7 @@ def uygula(dokuman, secim, kayitlar, siparis_ozel=()):
     sartnameler, maddeler = list(dokuman.sartnameler), []
     for i, (sid, k, gruplar) in enumerate(secilen, 1):
         sartnameler.append(Sartname(n0 + i, _sartname_metni(k)))
-        etiket = f"Spec. {n0 + i}" if dil == "en" else f"Ş.{n0 + i}"
+        etiket = sartname_etiketi(n0 + i, dil)
         grup_idleri = [g["id"] for g in k["gruplar"]]
         for m in k["maddeler"]:
             try:                           # kayıt elle bozulmuşsa sessiz atlama yok (DÜŞÜK-2)
@@ -511,17 +651,24 @@ def uygula(dokuman, secim, kayitlar, siparis_ozel=()):
                 raise UygulamaHatasi(f"{k['ad']}: {e}") from None
             if m["grup"] and m["grup"] not in gruplar:
                 continue
-            if m["tur"] == "sayisal":
-                raise UygulamaHatasi(_("{ad} madde {kaynak}: sayısal madde henüz uygulanmıyor "
-                                       "(Plan 5c-4); maddeyi ek satır ya da metin olarak girin.")
-                                     .format(ad=k["ad"], kaynak=m["kaynak"]))
             maddeler.append(_M(KATMAN[k["tur"]], sid, etiket, m))
+    sayisal_ozel = set()
     for o in siparis_ozel:
-        if o.get("madde") is None and "satir" not in o:
+        if o.get("sutun") == SAYISAL_SUTUN:
+            # kendi değeri (5c-4 §2.4; kriter başına bir iz); madde seçimi o maddenin iziyle görünür
+            if "madde" not in o["deger"] and (o["kontrol"], o["kriter"]) not in sayisal_ozel:
+                sayisal_ozel.add((o["kontrol"], o["kriter"]))
+                maddeler.append(_M(SIPARIS, None, "", {
+                    "id": "", "kontrol": o["kontrol"], "grup": "", "kaynak": "", "tur": "sayisal",
+                    "kriter": o["kriter"]}))
+        elif o.get("madde") is None and "satir" not in o:
             maddeler.append(_M(SIPARIS, None, "", {
                 "id": "", "kontrol": o["kontrol"], "grup": "", "kaynak": "", "tur": "metin",
                 "sutun": o["sutun"], "metin": o["metin"]}))
     is_ = _Is(dokuman, siparis_ozel)
+    sayisal_notlar = []
+    if sayisal_kararlar or any(m.madde["tur"] == "sayisal" for m in maddeler):
+        is_.sayisal, sayisal_notlar = _sayisal_dogrula(dokuman, secim, kayitlar, siparis_ozel, n0)
     var = {s.kontrol for b in dokuman.bolumler for s in b.satirlar}
 
     def hedef(m):
@@ -535,7 +682,20 @@ def uygula(dokuman, secim, kayitlar, siparis_ozel=()):
         gruplar.setdefault(hedef(m), []).append(m)
     for kontrol, ms in gruplar.items():
         is_.uygula(ms, kontrol)
-    is_.hedefli_uygula([o for o in siparis_ozel if o.get("madde") is None and "satir" in o])
+    kp_sutun = ayar is not None and ayar[2] and dokuman.format == "KP"
+    if ayar is not None and (dokuman.format == "ITP" or kp_sutun):   # KP'de sütunlar eklenmedikçe yok
+        is_.denetim_varsayilan(ayar[0], ayar[1])
+    if dokuman.format == "KP" and not kp_sutun and ayar is not None and (ayar[0] or ayar[1]):
+        is_.notlar.append(Not("uyari", _(
+            "Sipariş geneli 3rd Party / müşteri denetim kodu verilmiş, ancak bu Kalite Planı'nda "
+            "denetim sütunları eklenmemiş; Excel'e yansımaz. «Denetim kodları…» ile sütunları ekleyin.")))
+    hedefliler = [o for o in siparis_ozel if o.get("madde") is None and "satir" in o]
+    is_.hedefli_uygula(hedefliler)
+    if (dokuman.format == "KP" and not kp_sutun
+            and any(o["sutun"] == "denetim_musteri" and not o.get("yok") for o in hedefliler)):
+        is_.notlar.append(Not("uyari", _(
+            "Sipariş düzeltmesi: müşteri denetimi kodu verilmiş, ancak bu Kalite Planı'nda müşteri "
+            "denetimi sütunu eklenmemiş; Excel'e yansımaz. «Denetim kodları…» ile sütunları ekleyin.")))
     for o in siparis_ozel:     # doğrulama O-2b: başka şablonda yedek satır çelişkisiyle verilen karar
         if o.get("madde") is None and any(k in var for k in o.get("tasinan", ())):
             is_.notlar.append(Not("uyari", _(
@@ -545,4 +705,24 @@ def uygula(dokuman, secim, kayitlar, siparis_ozel=()):
                         diger=", ".join(is_.ad(k) for k in o["tasinan"]))))
     return dataclasses.replace(
         dokuman, sartnameler=tuple(sartnameler), bolumler=is_.sonuc(),
-        notlar=dokuman.notlar + tuple(_yeni_rev_notlari(secilen, kayitlar)) + tuple(is_.notlar))
+        kp_denetim_sutunlari=bool(kp_sutun),
+        notlar=dokuman.notlar + tuple(_yeni_rev_notlari(secilen, kayitlar)) + tuple(sayisal_notlar)
+        + tuple(is_.notlar))
+
+
+def _sayisal_dogrula(dokuman, secim, kayitlar, siparis_ozel, n0):
+    """5c-4b: sayısal çözüm standart sonuçlardan yeniden hesaplanır; dokümanın sonuçları aynı değilse
+    olustur sayısal kancasız çağrılmış demektir (program hatası; sessiz eksik değer yok). Döner:
+    ({madde anahtarı: [(kalem no, SartnameDegeri)]}, notlar)."""
+    from app.itp import sayisal
+    from app.itp.olustur import _hesapla
+    beklenen, notlar = sayisal.coz(dokuman.kalemler, tuple(_hesapla(k) for k in dokuman.kalemler),
+                                   secim, kayitlar, siparis_ozel, dokuman.dil, n0)
+    if beklenen != tuple(dokuman.sonuclar):
+        raise UygulamaHatasi(_("Sayısal şartname değerleri dokümana uygulanmamış (olustur sayısal "
+                               "kancasız çağrıldı). Bu bir program hatasıdır, lütfen bildirin."))
+    out = {}
+    for k, r in zip(dokuman.kalemler, beklenen):
+        for sd in r.sartname_degerleri:
+            out.setdefault(sd.madde or ("siparis", sd.kriter), []).append((k.no, sd))
+    return out, notlar

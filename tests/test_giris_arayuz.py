@@ -6,8 +6,8 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest  # noqa: E402
-from PyQt6.QtCore import QSettings  # noqa: E402
-from PyQt6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtCore import QSettings  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from app import database, kimlik as K  # noqa: E402
 
@@ -71,7 +71,7 @@ def test_kurulum_penceresi_yonetici_olusturur(app, tmp_path):
     from app.giris_penceresi import KurulumDialog
     c = sqlite3.connect(":memory:"); K.sema_kur(c)
     d = KurulumDialog(c)
-    d.ad.setText("patron"); d.ad_soyad.setText("Umut")
+    d.ad.setText("patron"); d.ad_soyad.setText("Deniz")
     d.sifre.setText(SIFRE); d.sifre2.setText("farkli-sifre")
     d.kaydet()
     assert K.kurulum_gerekli(c) and "eşleşmiyor" in d.mesaj.text()
@@ -134,7 +134,7 @@ def test_kilit_penceresi_yalniz_oturum_sahibinin_sifresiyle_acilir(db):
 
 
 def test_bos_kalinca_kilitlenir_ve_icerik_gizlenir(db, monkeypatch):
-    from PyQt6.QtWidgets import QDialog
+    from PySide6.QtWidgets import QDialog
     from app import main_window
     w = pencere(db, "ali")
     assert w.bos_kilit_zamanlayici.interval() == K.BOS_KILIT_SN * 1000
@@ -153,7 +153,7 @@ def test_bos_kalinca_kilitlenir_ve_icerik_gizlenir(db, monkeypatch):
 
 
 def test_kilit_ekraninda_vazgecince_program_kapanir(db, monkeypatch):
-    from PyQt6.QtWidgets import QDialog
+    from PySide6.QtWidgets import QDialog
     from app import main_window
     w = pencere(db, "ali")
     kapandi = []
@@ -168,7 +168,7 @@ def test_kilit_ekraninda_vazgecince_program_kapanir(db, monkeypatch):
 
 
 def _acik_diyalog(w):
-    from PyQt6.QtWidgets import QDialog
+    from PySide6.QtWidgets import QDialog
     d = QDialog(w); d.setWindowTitle("düzenleme"); d.show()
     return d
 
@@ -176,7 +176,7 @@ def _acik_diyalog(w):
 def test_kilitte_acik_diyalog_gorunmez_ve_girdi_korunur(db, monkeypatch):
     """Denetim: zaman aşımında açık düzenleme penceresi kilidin üstünde okunabiliyordu.
     hide() exec döngüsünü bitirip girdiyi kaybettireceğinden opaklık 0 yapılır."""
-    from PyQt6.QtWidgets import QDialog
+    from PySide6.QtWidgets import QDialog
     from app import main_window
     w = pencere(db, "ali")
     d = _acik_diyalog(w)
@@ -194,7 +194,7 @@ def test_kilitte_acik_diyalog_gorunmez_ve_girdi_korunur(db, monkeypatch):
 
 
 def test_kilitte_kapatinca_acik_diyalog_iptal_edilir(db, monkeypatch):
-    from PyQt6.QtWidgets import QDialog
+    from PySide6.QtWidgets import QDialog
     from app import main_window
     w = pencere(db, "ali")
     d = _acik_diyalog(w)
@@ -209,7 +209,7 @@ def test_kilitte_kapatinca_acik_diyalog_iptal_edilir(db, monkeypatch):
 
 
 def test_kilit_sirasinda_rol_degistiyse_program_kapanir(db, monkeypatch):
-    from PyQt6.QtWidgets import QDialog, QMessageBox
+    from PySide6.QtWidgets import QDialog, QMessageBox
     from app import main_window
     w = pencere(db, "ali")
     kapandi = []
@@ -231,7 +231,7 @@ def tablet():
 
 
 def test_duzenleme_acikken_tablet_degisikligi_ezilmez(db, monkeypatch):
-    from PyQt6.QtWidgets import QDialog
+    from PySide6.QtWidgets import QDialog
     from app import pages
     w = pencere(db, "ali")
     kid, surum = db._ids["cert"][0], db._surum["cert"][0]
@@ -250,7 +250,7 @@ def test_duzenleme_acikken_tablet_degisikligi_ezilmez(db, monkeypatch):
 
 
 def test_silme_onayi_acikken_ustteki_kayit_silinirse_dogru_kayit_silinir(db, monkeypatch):
-    from PyQt6.QtWidgets import QMessageBox
+    from PySide6.QtWidgets import QMessageBox
     for no in ("S-2", "S-3"):
         db.add_std({"no": no, "org": "ISO"})
     w = pencere(db, "ali")
@@ -302,7 +302,7 @@ def test_degisiklik_sayfasi_her_bolumu_adlandirir():
 
 # ── Firma Bilgileri (stacked 9, spec 2026-11-02 F1) ─────────────────────
 def _png(tmp_path, ad="logo.png"):
-    from PyQt6.QtGui import QImage
+    from PySide6.QtGui import QImage
     img = QImage(120, 30, QImage.Format.Format_RGB32)
     img.fill(0x1B2A4A)
     yol = tmp_path / ad
@@ -312,7 +312,7 @@ def _png(tmp_path, ad="logo.png"):
 
 def test_firma_sayfasi_yalniz_yoneticide(db):
     w = pencere(db, "admin")
-    assert w.sidebar.btn_group.button(9) and w.stacked.count() == 10
+    assert w.sidebar.btn_group.button(9) and w.stacked.count() == 11   # + Cihazlar (10)
     assert len(w.kisayollar) == 9                       # "Ctrl+10" geçersiz: kısayol yok
     assert "Ctrl" not in w.sidebar.btn_group.button(9).toolTip()
     w.stacked.setCurrentIndex(9)
@@ -338,6 +338,18 @@ def test_firma_sayfasi_kaydeder(db, tmp_path):
     assert not s.onizleme.pixmap().isNull() and s.durum.text() == ""
     s.logo_kaldir()
     assert s.kaydet() and db.firma().logo is None
+
+
+def test_firma_sayfasi_ekstruzyon_yontemi(db):
+    """V-P7-6 (kod partisi G): ekstrüzyon yöntemi Firma Bilgileri'nde seçilir; varsayılan sarma."""
+    from app.yonetim_sayfalari import FirmaPage
+    db.kullanici = K.giris(db._c, "admin", SIFRE)
+    s = FirmaPage(db, mesaj=lambda b, m: None)
+    assert s.ekstruzyon.currentData() == "sarma"
+    s.ad.setText("ÖRNEK FİRMA")
+    s.ekstruzyon.setCurrentIndex(s.ekstruzyon.findData("hortum"))
+    assert s.kaydet() and db.firma().ekstruzyon == "hortum"
+    assert FirmaPage(db).ekstruzyon.currentData() == "hortum"
 
 
 def test_firma_sayfasi_gecersiz_logo_ve_cakisma(db, tmp_path):
@@ -386,3 +398,23 @@ def test_dil_dugmesi_kaydeder_ve_pencereyi_yeniden_kurar(db):
     finally:
         dil.ayarla("tr")
 
+
+
+def test_firma_sayfasi_bozuk_uretim_yontemi_uyarir_ve_duzeltir(db):
+    """Bozuk `uretim_yontemleri`: sayfa acilir, gorunur uyari verir, yontem sarmaya duser;
+    kaydedince kayit duzelir (db.firma() yine bozukta hata verirdi)."""
+    from app.firma import Firma
+    from app.yonetim_sayfalari import FirmaPage
+    db.kullanici = K.giris(db._c, "admin", SIFRE)
+    with db._c:
+        db._c.execute("INSERT OR REPLACE INTO ayarlar VALUES ('uretim_yontemleri', 'bozuk')")
+    with pytest.raises(ValueError):
+        db.firma()
+    mesajlar = []
+    s = FirmaPage(db, mesaj=lambda b, m: mesajlar.append(m))
+    assert "Firma Bilgileri" in s.uyari.text() and not s.uyari.isHidden()
+    assert s.ekstruzyon.currentData() == "sarma"
+    s.ad.setText("ÖRNEK FİRMA")
+    assert s.kaydet() and mesajlar == []
+    assert db.firma() == Firma("ÖRNEK FİRMA", None, "sarma")
+    assert s.uyari.isHidden()

@@ -2,11 +2,11 @@
 """
 ═══════════════════════════════════════════════════════════════════════
   Kalite Yönetim Sistemi  —  WPS / PQR / Standart / Sertifika Takibi
-  Modüler PyQt6 uygulaması (Python 3.13)
+  Modüler PySide6 uygulaması (Python 3.13)
 ═══════════════════════════════════════════════════════════════════════
 
 KURULUM:
-  pip install PyQt6 requests openpyxl
+  pip install PySide6 requests openpyxl
 
 API ANAHTARI (standart güncelleme kontrolü için):
   Gemini API anahtarı artık kodda TUTULMAZ. Şu iki yoldan biriyle tanımlanır:
@@ -28,8 +28,8 @@ Proje yapısı:
 
 import sys
 
-from PyQt6.QtWidgets import QApplication, QMessageBox
-from PyQt6.QtGui import QFont
+from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtGui import QFont
 
 from app import __app_name__, tek_ornek
 from app.database import Database, VeritabaniHatasi

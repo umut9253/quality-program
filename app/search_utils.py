@@ -2,7 +2,7 @@
 # © 2026 Umut Can Hocaoğlu. Tüm hakları saklıdır / All rights reserved.
 """Arama yardımcıları: Türkçe harf katlama ve çok kelimeli eşleştirme.
 
-Saf fonksiyonlar — PyQt6 bağımlılığı yok, headless test edilebilir.
+Saf fonksiyonlar — PySide6 bağımlılığı yok, headless test edilebilir.
 Spec: docs/superpowers/specs/2026-07-17-std-arama-turkce-fold-design.md
 """
 

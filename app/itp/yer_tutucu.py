@@ -11,12 +11,14 @@ import re
 
 from app.itp import hesap as H
 from app.itp import kaplama as KAPL
+from app.itp import kriter_katalog as KK
 from app.itp.aralik import tek_satir
 from app.itp.dokuman import Denetim, KalemTablosu, Metin, Not, Satir
 from app.itp.hesap import basinc_yuvarla, excel_round
 from app.itp.karar import mandrel_anahtari
 from app.itp.kontrol import kaplama_kontrolu
 from app.itp.veri import api5l_47 as API
+from app.itp.veri import din30670 as DIN
 from app.itp.veri import iso21809 as KAP
 from app.dil import N_, _, etkin as _arayuz_dili
 
@@ -38,6 +40,7 @@ BLOKLAR = {}         # ad -> f(kalemler, sonuclar, dil, **ek) -> KalemTablosu
 BLOK_EK = {"test_basinci": ("basinc_iki_ondalik",),
            "mandrel": ("mandrel_kararlari", "notlar")}
 URETECLER = {}       # ad -> f(bolum, kalemler, sonuclar, dil) -> tuple[Satir]
+URETEC_EK = {"kaplama_kriterleri": ("ekstruzyon",)}   # üreticiye ortamdan geçen alanlar (BLOK_EK gibi)
 
 
 def sayi(x, dil, basamak=2):
@@ -108,34 +111,90 @@ def tol_formul(tol, sembol, dil):
 
 
 def _arti_eksi(arti, eksi):
-    return f"±{arti}" if arti == eksi else f"-{eksi} / +{arti}"
+    if arti == eksi:
+        return f"±{arti}"
+    # 5c-4b: «sınırsız» işaretsiz yazılır ("+sınırsız" değil)
+    return " / ".join(x if x in SINIRSIZ.values() else f"{i}{x}"
+                      for i, x in (("-", eksi), ("+", arti)))
+
+
+# --- Plan 5c-4b: sayısal şartname değeri (BoruSonucu.sartname_degerleri) -----------------
+SINIRSIZ = {"en": "no limit", "tr": "sınırsız"}
+
+
+def _sd(sonuc, kriter):
+    """Kaleme uygulanan şartname değeri (hesap.SartnameDegeri) ya da None."""
+    return next((x for x in getattr(sonuc, "sartname_degerleri", ()) if x.kriter == kriter), None)
+
+
+def _ham_formul(v, birim, dil):
+    """Maddenin girildiği biçimde değer: %t / %D → oran formülü ("0.125t"), diğerleri birimiyle."""
+    if birim in ("%t", "%D"):
+        return f"{sayi(v / 100, dil, 4)}{birim[1]}"
+    return f"{sayi(v, dil)} {birim}"
+
+
+def _formul(sd, i, tol, sembol, dil, std, etkin=None):
+    """Formül metninin bir tarafı (V-5c4-8 a: dokümanda yalnız şartname değeri). sd None ya da boş
+    uç «standart kalır» → std (standart formül); çarpan → standart formül × çarpan. etkin: «standart
+    kalır» uç standarttan farklıysa (Table 11 dipnot a: artı tolerans büyür) mm değeri yazılır."""
+    if sd is None:
+        return std
+    birim, ham, c, bos_uc = sd.ifade
+    if c is not None:
+        return std if tol is None else tol_formul(tuple(x * c for x in tol), sembol, dil)
+    if ham[i] is None:
+        if bos_uc != "standart":
+            return SINIRSIZ[dil]
+        if etkin is not None and sd.standart[i] is not None and etkin != sd.standart[i]:
+            return f"{sayi(etkin, dil)} mm"
+        return std
+    return _tavanli(_ham_formul(ham[i], birim, dil), sd, dil)
+
+
+def _tavanli(metin, sd, dil):
+    """Y-3 (karar 2026-12-09): formül maddesinin tavanı tol_formul kalıbıyla «… (maks. 15 mm)»."""
+    return metin if sd.tavan is None else f"{metin} ({MAKS[dil]} {sayi(sd.tavan, dil)} mm)"
 
 
 def _cap_formul(konum):
     def f(kalem, sonuc, dil):
         s = H.cap_satiri(kalem.D)
+        sd = _sd(sonuc, f"cap_{konum}")
         if s["anlasmaya_bagli"]:
-            return ANLASMA[dil]
-        return _arti_eksi(tol_formul(s[f"{konum}_arti"], "D", dil),
-                          tol_formul(s[f"{konum}_eksi"], "D", dil))
+            if sd is None:
+                return ANLASMA[dil]
+            return _arti_eksi(_formul(sd, 1, None, "D", dil, ANLASMA[dil]),
+                              _formul(sd, 0, None, "D", dil, ANLASMA[dil]))
+        arti, eksi = s[f"{konum}_arti"], s[f"{konum}_eksi"]
+        return _arti_eksi(_formul(sd, 1, arti, "D", dil, tol_formul(arti, "D", dil)),
+                          _formul(sd, 0, eksi, "D", dil, tol_formul(eksi, "D", dil)))
     return f
 
 
 def _oval_formul(konum):
     def f(kalem, sonuc, dil):
         s = H.cap_satiri(kalem.D)
+        sd = _sd(sonuc, f"ovallik_{konum}")
         if s["anlasmaya_bagli"]:
-            return ANLASMA[dil]
-        dt = s["oval_dt_maks"]
-        if dt is not None and kalem.D / kalem.t > dt:
-            return f"{ANLASMA[dil]} (D/t > {sayi(dt, dil)})"
-        return tol_formul(s[f"oval_{konum}"], "D", dil)
+            std = ANLASMA[dil]
+        else:
+            dt = s["oval_dt_maks"]
+            if dt is not None and kalem.D / kalem.t > dt:
+                std = f"{ANLASMA[dil]} (D/t > {sayi(dt, dil)})"
+            else:
+                tol = s[f"oval_{konum}"]
+                return _formul(sd, 0, tol, "D", dil, tol_formul(tol, "D", dil))
+        return _formul(sd, 0, None, "D", dil, std)
     return f
 
 
 def _et_formul(kalem, sonuc, dil):
     s = H.t_satiri(API.ET, kalem.t, API.ATIF["ET"])
-    return _arti_eksi(tol_formul(s["arti"], "t", dil), tol_formul(s["eksi"], "t", dil))
+    sd = _sd(sonuc, "et")
+    return _arti_eksi(_formul(sd, 1, s["arti"], "t", dil, tol_formul(s["arti"], "t", dil),
+                              sonuc.et.arti),
+                      _formul(sd, 0, s["eksi"], "t", dil, tol_formul(s["eksi"], "t", dil)))
 
 
 def _mm_maks(alan):
@@ -156,12 +215,29 @@ def _bead_uc(kalem, sonuc, dil):
 
 
 def _dogrusallik(kalem, sonuc, dil):
+    """Uç değeri sonuçtan (şartname değeri uygulanmış olabilir); toplam: şartname %L / çarpan →
+    oran metni, mm → mm metni (5c-4b)."""
     p = API.PARAMETRELER
-    oran = sayi(p["dogrusallik_oran"] * 100, dil)
-    uc, boy = sayi(p["dogrusallik_uc_mm"], dil), sayi(p["dogrusallik_uc_boy_m"], dil)
+    oran = p["dogrusallik_oran"] * 100
+    uc, boy = sayi(sonuc.dogrusallik_uc.deger, dil), sayi(p["dogrusallik_uc_boy_m"], dil)
+    sd = _sd(sonuc, "dogrusallik_toplam")
+    mm = None
+    if sd is not None:
+        birim, ham, c, __ = sd.ifade
+        if c is not None:
+            oran *= c
+        elif birim == "%L":
+            oran = ham[0]
+        else:
+            mm = sayi(sd.uygulanan[0], dil)
+    oran = sayi(oran, dil)
+    oran_ek = _tavanli("", sd, dil) if sd is not None and mm is None else ""
     if dil == "en":
-        return f"≤ {oran} % of pipe length; ≤ {uc} mm over {boy} m at each pipe end"
-    return f"boru boyunun ≤ %{oran}'si; her boru ucunda {boy} m'de ≤ {uc} mm"
+        toplam = (f"≤ {oran} % of pipe length{oran_ek}" if mm is None
+                  else f"≤ {mm} mm over the pipe length")
+        return f"{toplam}; ≤ {uc} mm over {boy} m at each pipe end"
+    toplam = f"boru boyunun ≤ %{oran}'si{oran_ek}" if mm is None else f"boru boyunca ≤ {mm} mm"
+    return f"{toplam}; her boru ucunda {boy} m'de ≤ {uc} mm"
 
 
 YER_TUTUCULAR.update({
@@ -181,11 +257,19 @@ YER_TUTUCULAR.update({
 
 # --- Boru: bloklar (her zaman kalem tablosu) --------------------------------------
 
-def _min_max(nominal, tol, dil):
+def _bos_taraf(sd, i, dil):
+    """Değeri olmayan sınır: şartname «sınırsız» dediyse "-", değilse anlaşmaya bağlı (5c-4b)."""
+    sinirsiz = sd is not None and sd.uygulanan[i] is None and sd.ifade[3] == "sinirsiz"
+    return _YOK if sinirsiz else ANLASMA[dil]
+
+
+def _min_max(nominal, tol, dil, sd=None):
     sinir = H.olcu_sinirlari(nominal, tol)
-    if sinir is None:
-        return ANLASMA[dil], ANLASMA[dil]
-    return sayi(sinir[0], dil), sayi(sinir[1], dil)
+    if sinir is not None:
+        return sayi(sinir[0], dil), sayi(sinir[1], dil)
+    mn = _bos_taraf(sd, 0, dil) if tol.eksi is None else sayi(excel_round(nominal - tol.eksi), dil)
+    mx = _bos_taraf(sd, 1, dil) if tol.arti is None else sayi(excel_round(nominal + tol.arti), dil)
+    return mn, mx
 
 
 def _tablo(basliklar, dil, satirlar):
@@ -230,28 +314,32 @@ def _olcu_tablosu(nom, dil, satirlar):
 def _cap(konum):
     def f(kalemler, sonuclar, dil):
         return _olcu_tablosu("Nom. D (mm)", dil, (
-            (sayi(k.D, dil), *_min_max(k.D, getattr(r, f"cap_{konum}"), dil))
+            (sayi(k.D, dil), *_min_max(k.D, getattr(r, f"cap_{konum}"), dil,
+                                       _sd(r, f"cap_{konum}")))
             for k, r in zip(kalemler, sonuclar)))
     return f
 
 
-def _cevre(sinir, dil):
-    return ANLASMA[dil] if sinir is None else sayi(math.pi * sinir, dil)
+def _cevre(sinir, dil, bos=None):
+    return (bos or ANLASMA[dil]) if sinir is None else sayi(math.pi * sinir, dil)
 
 
 def _cevre_govde(kalemler, sonuclar, dil):
     """Gövde çevresi = π × tabloda gösterilen çap sınırları (spec §4.4)."""
     satirlar = []
     for k, r in zip(kalemler, sonuclar):
-        s = H.olcu_sinirlari(k.D, r.cap_govde)
-        mn, mx = (None, None) if s is None else s
-        satirlar.append((sayi(math.pi * k.D, dil), _cevre(mn, dil), _cevre(mx, dil)))
+        tol, sd = r.cap_govde, _sd(r, "cap_govde")
+        mn = None if tol.eksi is None else excel_round(k.D - tol.eksi)
+        mx = None if tol.arti is None else excel_round(k.D + tol.arti)
+        satirlar.append((sayi(math.pi * k.D, dil), _cevre(mn, dil, _bos_taraf(sd, 0, dil)),
+                         _cevre(mx, dil, _bos_taraf(sd, 1, dil))))
     return _olcu_tablosu("Nom. C (mm)", dil, satirlar)
 
 
 def _et_min_max(kalemler, sonuclar, dil):
     return _olcu_tablosu("Nom. t (mm)", dil, (
-        (sayi(k.t, dil), *_min_max(k.t, r.et, dil)) for k, r in zip(kalemler, sonuclar)))
+        (sayi(k.t, dil), *_min_max(k.t, r.et, dil, _sd(r, "et")))
+        for k, r in zip(kalemler, sonuclar)))
 
 
 def _oval_mm(o, dil):
@@ -268,7 +356,8 @@ def _ovallik_mm(kalemler, sonuclar, dil):
 def _p_hucre(r, dil, iki_ondalik=False):
     """iki_ondalik False: tam sayı bar (V-K-1; yalnız yazımda yuvarlanır, karşılaştırma ham değerle)."""
     p = sayi(r.p_test.deger, dil) if iki_ondalik else sayi(basinc_yuvarla(r.p_test.deger), dil, 0)
-    if r.p_test.deger == r.p_hesap.deger:
+    # 5c-4b: şartnamenin test basıncı sınırlama değildir; şartname tavanı (p_tavan) sınırlamadır
+    if r.p_test.deger == r.p_hesap.deger or (_sd(r, "p_test") and r.p_test.metin != "p_tavan"):
         return p
     sinir = {"en": "limited acc. to", "tr": "sınırlandırıldı:"}[dil]
     return f"{p} ({sinir} {atif_dil(r.p_test.atif, dil)})"
@@ -356,16 +445,35 @@ def _mekanik(kalemler, sonuclar, dil):
     return tuple(Metin(x) for x in out)
 
 
+_SIPARIS_TALEBI = {"en": "Order requirement", "tr": "Sipariş talebi"}
+# kaplama.kalinlik_dayanagi → atıf; TR belgede "Tablo", EN'de "Table" (V-P7-29 kararı 2026-12-02)
+_KALINLIK_ATIFI = {"iso_tablo2": KAPL.ATIF_KALINLIK,
+                   "din_n": f"{KAPL.ATIF_DIN_KALINLIK} (n)",
+                   "din_v": f"{KAPL.ATIF_DIN_KALINLIK} (v)"}
+
+
+def _kalinlik_dayanak_metni(kalem, pm, dil):
+    """Kalınlık tablosunun Dayanak hücresi (yalnız 3LPE / 3LPP kalemi: kalinlik_dayanagi FBE /
+    çıplakta EslesmeHatasi verir; çağıran kaplama sınıfı olanları süzer)."""
+    d = KAPL.kalinlik_dayanagi(kalem, pm)
+    if d == "siparis":
+        return _SIPARIS_TALEBI[dil]
+    return KAPL.atif_dili(_KALINLIK_ATIFI[d], dil)
+
+
 def _kaplama_kalinligi(kalemler, sonuclar, dil):
     kapli = [(k, r) for k, r in zip(kalemler, sonuclar) if k.kaplama_sinifi is not None]
-    if any(k.kaplama_kalinligi is not None for k, __ in kapli):
+    degerler = [(k, r, *KAPL.uygulanan_kalinlik(k, r)) for k, r in kapli]
+    if (any(k.kaplama_kalinligi is not None for k, __ in kapli)
+            or any(not isinstance(d, str) for __, __, __, d in degerler)):
         # mm girilmiş (2026-11-11): sınıf / Pm müşteriye gitmez; dayanak sipariş ya da standart
-        dayanak = {"en": ("ISO 21809-1 Table 2", "Order requirement"),
-                   "tr": ("ISO 21809-1 Table 2", "Sipariş talebi")}[dil]
+        # tablosu (ISO Tablo 2 / DIN Tablo 3 n·v); şartname değeri (5c-4d) varsa dayanak "Ş.n madde".
+        # DIN kaleminde mm zorunlu: her zaman bu tablo (Plan 7)
         satirlar = []
-        for k, r in kapli:
-            mm, siparis = KAPL.toplam_kalinlik(k, r.pm)
-            satirlar.append((str(k.no), k.dis_kaplama, sayi(mm, dil), dayanak[siparis]))
+        for k, r, mm, d in degerler:
+            ad = (_kalinlik_dayanak_metni(k, r.pm, dil) if isinstance(d, str)
+                  else f"{d.etiket} {d.kaynak}".strip() or _SIPARIS_TALEBI[dil])
+            satirlar.append((str(k.no), k.dis_kaplama, sayi(mm, dil), ad))
         return _tablo({"en": ("Item", "Coating", "Min. total thickness (mm)", "Basis"),
                        "tr": ("Kalem", "Kaplama", "Min. toplam kalınlık (mm)", "Dayanak")},
                       dil, satirlar)
@@ -391,9 +499,12 @@ _GEREKMEZ = {"en": "Not required", "tr": "Gerekmez"}
 
 
 def _charpy_satiri(k, c, dil):
-    if c.numune is None:
+    enerjiler = (c.govde_ort, c.govde_tekil, c.kaynak_ort, c.kaynak_tekil)
+    if c.numune is None and all(x is None for x in enerjiler):
         neden = k.psl if k.psl != "PSL 2" else _atif_tr(API.ATIF["CVN_NUMUNE"], dil)
         return (str(k.no), f"{_GEREKMEZ[dil]} ({neden})") + (_YOK,) * 4
+    if c.numune is None:          # 5c-4b: standart istemiyor, şartname değer veriyor (V-5c4-10)
+        return (str(k.no), _YOK) + tuple(_YOK if x is None else sayi(x, dil) for x in enerjiler)
     return (str(k.no), _NUMUNE_AD[dil].get(c.numune, c.numune),
             sayi(c.govde_ort, dil), sayi(c.govde_tekil, dil),
             sayi(c.kaynak_ort, dil), sayi(c.kaynak_tekil, dil))
@@ -438,7 +549,7 @@ def _mandrel_satiri(k, r, dil, karar, deger):
         if agb is None:
             return _YOK, _YOK
         if karar is None or karar == "hesap" or agb <= H.mandrel_esigi(k.D):
-            return str(agb), sayi(b, dil)
+            return sayi(agb, dil), sayi(b, dil)      # 5c-4b: şartname değeri (3t) ondalıklı olabilir
         if karar == "anlasma":
             return ANLASMA[dil], ANLASMA[dil]
         return str(deger), sayi(round(deger + 2 * tk + pay, 2), dil)
@@ -507,8 +618,12 @@ def _yuzde(x, dil):
 
 def _kutle(kalem, sonuc, dil):
     t = sonuc.kutle
-    arti, eksi = _yuzde(t.arti, dil), _yuzde(t.eksi, dil)
-    s = f"+{arti} % / -{eksi} %" if dil == "en" else f"+%{arti} / -%{eksi}"
+
+    def taraf(isaret, x):                    # «sınırsız» işaretsiz ve % siz (5c-4b)
+        if x is None:
+            return SINIRSIZ[dil]
+        return f"{isaret}{_yuzde(x, dil)} %" if dil == "en" else f"{isaret}%{_yuzde(x, dil)}"
+    s = f"{taraf('+', t.arti)} / {taraf('-', t.eksi)}"
     if t.metin:                              # özel hafif boyut (Table 9)
         oh = _atif_tr(API.ATIF["OZEL_HAFIF"], dil)
         s += f" (special light size, {oh})" if dil == "en" else f" (özel hafif boyut, {oh})"
@@ -518,7 +633,32 @@ def _kutle(kalem, sonuc, dil):
 YER_TUTUCULAR.update({"lot": _lot, "kutle": _kutle})
 
 
+# 5c-4b: şablonun sabit standart cümlesi bloğa taşındı (şartnamesiz siparişte metin birebir aynı);
+# kaleme şartname değeri uygulandıysa o kalem için şartname değeri yazılır (V-5c4-19).
+_TUTMA = {"en": "Holding time: min. 5 s for D <= 457 mm, min. 10 s for D > 457 mm.",
+          "tr": "Tutma süresi: D ≤ 457 mm için en az 5 s, D > 457 mm için en az 10 s."}
+_TUTMA_SARTNAME = {"en": "Holding time: min. {s} s.", "tr": "Tutma süresi: en az {s} s."}
+_CVN_SICAKLIK = {"en": "Test temperature 0 °C unless a lower temperature is agreed.",
+                 "tr": "Test sıcaklığı 0 °C; anlaşılırsa daha düşük bir test sıcaklığı "
+                       "kullanılabilir."}
+_CVN_SICAKLIK_SARTNAME = {"en": "Test temperature: {s} °C.", "tr": "Test sıcaklığı: {s} °C."}
+
+
+def _sartname_cumlesi(kriter, standart, sartname):
+    def f(kalemler, sonuclar, dil):
+        sdler = [_sd(r, kriter) for r in sonuclar]
+        if not any(sdler):
+            return Metin(standart[dil])
+        return Metin(grupla([k.no for k in kalemler],
+                            [standart[dil] if sd is None
+                             else sartname[dil].format(s=sayi(sd.uygulanan[0], dil))
+                             for sd in sdler], dil))
+    return f
+
+
 BLOKLAR.update({
+    "tutma_suresi": _sartname_cumlesi("hidro_sure", _TUTMA, _TUTMA_SARTNAME),
+    "cvn_sicaklik": _sartname_cumlesi("charpy_sicaklik", _CVN_SICAKLIK, _CVN_SICAKLIK_SARTNAME),
     "charpy": _charpy,
     "mandrel": _mandrel,
     "ebat": _ebat,
@@ -547,6 +687,7 @@ KAPLAMA_YT = {
     "k1_tuz": (P1, _YS, "Kumlama sonrası çözünür tuz"),
     "k1_puruzluluk": (P1, _YS, "Kumlanmış yüzey pürüzlülüğü"),
     "k1_fbe_kalinlik": (P1, _UK, "Epoksi kalınlığı — FBE"),
+    "k1_epoksi_sivi": (P1, _UK, "Epoksi kalınlığı — sıvı epoksi"),             # V-5c4d-8 b
     "k1_yapistirici": (P1, _UK, "Yapıştırıcı kalınlığı"),
     "k1_kur": (P1, _UK, "Kür derecesi (ΔTg)"),
     "k1_darbe": (P1, _UK, "Darbe dayanımı"),
@@ -556,7 +697,10 @@ KAPLAMA_YT = {
     "k1_indentasyon_tasarim": (P1, _UK, "Indentasyon @ maks. tasarım sıcaklığı"),
     "k1_uzama": (P1, _UK, "PE/PP kopmada uzama"),
     "k1_katodik_65": (P1, _UK, "Katodik ayrılma"),
+    "k1_katodik_23": (P1, _UK, "Katodik ayrılma"),  # V-5c4d-8 b
+    "k1_katodik_isletme": (P1, _UK, "Katodik ayrılma"),
     "k1_sicak_su": (P1, _UK, "Sıcak su daldırma direnci"),
+    "k1_sicak_su_ort": (P1, _UK, "Sıcak su daldırma direnci — ortalama"),
     "k1_mfr": (P1, _UK, "Ürün kararlılığı — uygulama sırasında (ΔMFR)"),
     "k2_iletkenlik": (P2, _YS, "Aşındırıcının suda çözünür kirliliği (iletkenlik)"),
     "k2_tuz": (P2, _YS, "Kumlama sonrası çözünür tuz"),
@@ -564,13 +708,30 @@ KAPLAMA_YT = {
     "k2_kalinlik": (P2, _UK, "Kaplama kalınlığı"),
     "k2_darbe": (P2, _UK, "Darbe"),
     "k2_katodik_65": (P2, _UK, "Katodik ayrılma"),
+    "k2_katodik_28_65": (P2, _UK, "Katodik ayrılma"),  # V-5c4d-8 b
+    "k2_katodik_28_tasarim": (P2, _UK, "Katodik ayrılma"),
     "k2_arayuz": (P2, _UK, "Arayüz kirliliği"),
     "k2_sureklilik": (P2, _UK, "Süreklilik — test gerilimi"),
+    # DIN 30670-1 (Plan 7 G8; kriter_katalog d1_* ile aynı yollar, toplam kalınlık blokta)
+    "d1_tuz": (DIN.P, _YS, "Kumlama sonrası çözünür tuz"),
+    "d1_puruzluluk": (DIN.P, _YS, "Kumlanmış yüzey pürüzlülüğü"),
+    "d1_epoksi_kalinlik": (DIN.P, _UK, "Epoksi kalınlığı — astar"),
+    "d1_yapistirici": (DIN.P, _UK, "Yapıştırıcı kalınlığı"),
+    "d1_katodik_65": (DIN.P, _UK, "Katodik ayrılma"),
+    "d1_soyulma_hortum_20": (DIN.P, _UK, "Soyulma mukavemeti — hortum ekstrüzyonu"),
+    "d1_soyulma_sarma_20": (DIN.P, _UK, "Soyulma mukavemeti — sarma ekstrüzyonu"),
+    "d1_darbe": (DIN.P, _UK, "Darbe dayanımı"),
+    "d1_indentasyon_23": (DIN.P, _UK, "Indentasyon"),
+    "d1_indentasyon_tasarim": (DIN.P, _UK, "Indentasyon @ maks. tasarım sıcaklığı"),
+    "d1_uzama": (DIN.P, _UK, "PE kopmada uzama"),
+    "d1_mfr": (DIN.P, _UK, "Ürün kararlılığı (ΔMFR)"),
 }
 
 
 def _sinif(kalem, standart):
-    return kalem.kaplama_sinifi if standart == P1 else "tümü"
+    """Kriter süzme sınıfı: ISO 21809-1 (A/B/C) ve DIN 30670-1 (N/S) kalemin sınıfı; diğerinde
+    "tümü"."""
+    return kalem.kaplama_sinifi if standart in (P1, DIN.P) else "tümü"
 
 
 def kriter_satiri(standart, sinif, asama, kriter):
@@ -579,16 +740,23 @@ def kriter_satiri(standart, sinif, asama, kriter):
                      f"{standart} sınıf {sinif} {asama} '{kriter}'")
 
 
-def kriter_degeri(r, dil):
-    """KRITERLER satırının kabul değeri. Metin kriterleri yalnızca TR (veri Türkçe)."""
+def kriter_degeri(r, dil, kesin=None):
+    """KRITERLER satırının kabul değeri. Metin kriterleri yalnızca TR (veri Türkçe). kesin (V-5c4d-13):
+    en az / en çok sınırı kesin ise "> 5 J/mm" / "< 20 mg/m²"; None → satırın kendisi
+    (iso21809.KESIN)."""
     yon, d1, d2, birim = r[6], r[7], r[8], r[4]
     b = "" if birim == "—" else f" {birim}"
+    if kesin is None:
+        kesin = tuple(r[:4]) in KAP.KESIN
     if yon == "min":
-        s = f"{MIN[dil]} {sayi(d1, dil)}{b}"
+        s = f"{'>' if kesin else MIN[dil]} {sayi(d1, dil)}{b}"
     elif yon == "maks":
-        s = f"{MAKS[dil]} {sayi(d1, dil)}{b}"
+        s = f"{'<' if kesin else MAKS[dil]} {sayi(d1, dil)}{b}"
     elif yon == "aralık":
         s = f"{sayi(d1, dil)} – {sayi(d2, dil)}{b}"
+    elif yon == "metin" and d1 is not None:
+        # ayar değeri (ISO 21809-2 10.3.2.1 "5 V/µm"; V-5c4-24): yönsüz sayı, min / maks yazılmaz
+        s = f"{sayi(d1, dil)}{b}"
     elif yon == "metin" and dil == "tr":
         return r[9]
     else:
@@ -598,14 +766,68 @@ def kriter_degeri(r, dil):
     return s
 
 
-def _kaplama_yt(std, asama, kriter):
+# (standart, aşama, kriter) → sayısal kriter adı (kriter_katalog; = KAPLAMA_YT anahtarı)
+KAPLAMA_KRITERI = {t["yol"][1:]: ad for ad, t in KK.SAYISAL_KRITERLER.items()
+                   if isinstance(t["yol"], tuple)}
+
+
+def kaplama_degeri(r, sd, dil):
+    """KRITERLER satırının kabul değeri; sd (Plan 5c-4d şartname değeri) varsa yalnız o (V-5c4-8 a).
+    Boş uç «standart kalır» → standart değer; «sınırsız» → o uç yazılmaz (aralık tek uçlu olur).
+    Satırın koşul metni (r[9], TR) korunur."""
+    if sd is None:
+        return kriter_degeri(r, dil)
+    bos_uc = sd.ifade[3] if sd.ifade else "standart"
+    e = tuple(u if u is not None else (s if bos_uc == "standart" else None)
+              for u, s in zip(sd.uygulanan, sd.standart))
+    if len(e) == 1:
+        yon, d1, d2 = r[6], e[0], None
+    elif None not in e:
+        yon, d1, d2 = "aralık", e[0], e[1]
+    else:
+        yon, d1, d2 = ("min", e[0], None) if e[1] is None else ("maks", e[1], None)
+    return kriter_degeri(r[:6] + (yon, d1, d2) + r[9:], dil, sd.kesin and len(e) == 1)
+
+
+_KAT_METNI = {"en": ("coat {i} min. {x}", "total min. {x}", "min. {x}", "order"),
+              "tr": ("{i}. kat en az {x}", "toplam en az {x}", "en az {x}", "sipariş")}
+
+
+def epoksi_kat_metni(katlar, dil):
+    """Siparişte girilen epoksi (FBE) kat kalınlıkları (µm): "1. kat en az 50 µm; 2. kat en az
+    300 µm; toplam en az 350 µm (sipariş)"; tek kat "en az 350 µm (sipariş)" (spec §4.4)."""
+    kat, toplam, tek, kaynak = _KAT_METNI[dil]
+
+    def um(x):
+        return f"{sayi(x, dil, 1)} µm"
+    if len(katlar) == 1:
+        return f"{tek.format(x=um(katlar[0]))} ({kaynak})"
+    s = "; ".join([kat.format(i=i, x=um(x)) for i, x in enumerate(katlar, 1)]
+                  + [toplam.format(x=um(sum(katlar)))])
+    if dil == "en":                     # cümle başı: "Coat 1 ..."
+        s = s[0].upper() + s[1:]
+    return f"{s} ({kaynak})"
+
+
+def _kabul_metni(kalem, std, asama, kriter, r, sd, dil):
+    """Kalemin kriter kabul metni; ISO 21809-2 "Kaplama kalınlığı" (k2_kalinlik) satırında kalemde
+    kat kalınlıkları girilmişse standart aralığı / şartname değeri yerine kat metni (sipariş ezer)."""
+    if (std, asama, kriter) == KAPLAMA_YT["k2_kalinlik"]:
+        katlar = KAPL.epoksi_katlari(kalem)
+        if katlar is not None:
+            return epoksi_kat_metni(katlar, dil)
+    return kaplama_degeri(r, sd, dil)
+
+
+def _kaplama_yt(ad, std, asama, kriter):
     def f(kalem, sonuc, dil):
-        return kriter_degeri(kriter_satiri(std, _sinif(kalem, std), asama, kriter), dil)
+        return _kabul_metni(kalem, std, asama, kriter,
+                            kriter_satiri(std, _sinif(kalem, std), asama, kriter), _sd(sonuc, ad), dil)
     return f
 
 
 for _ad, (_std, _asama, _kriter) in KAPLAMA_YT.items():
-    YER_TUTUCULAR[_ad] = _kaplama_yt(_std, _asama, _kriter)
+    YER_TUTUCULAR[_ad] = _kaplama_yt(_ad, _std, _asama, _kriter)
 
 
 _SICAKLIK_DESENI = re.compile(r"@\s*≥\s*(\d+(?:[.,]\d+)?)\s*°C")
@@ -630,8 +852,9 @@ def _soyulma_yuksek_sicaklik(kalem, sonuc, dil):
 YER_TUTUCULAR["k1_soyulma_yuksek_sicaklik"] = _soyulma_yuksek_sicaklik
 
 
-def _kaplama_kriterleri(bolum, kalemler, sonuclar, dil):
-    """KP kaplama bölümü: ISO 21809 KRITERLER'den satır satır (yalnızca TR)."""
+def _kaplama_kriterleri(bolum, kalemler, sonuclar, dil, ekstruzyon=KAPL.EKSTRUZYON_VARSAYILAN):
+    """KP kaplama bölümü: ISO 21809 KRITERLER'den satır satır (yalnızca TR). ekstruzyon (V-P7-6):
+    firmanın ekstrüzyon yöntemi; diğer yönteme özgü satır (DIN soyulma) yazılmaz."""
     if dil != "tr":
         raise SablonHatasi(_("kaplama_kriterleri üreticisi yalnızca TR şablonda kullanılır "
                            "(ISO 21809 kriter metinleri Türkçe)"))
@@ -640,7 +863,8 @@ def _kaplama_kriterleri(bolum, kalemler, sonuclar, dil):
     for k in kalemler:
         for r in KAPL.kriterler(std, _sinif(k, std)):
             anahtar = (r[2], r[3])
-            if r[2] in KAPLAMA_ASAMALARI and r[6] != "tablo" and anahtar not in sira:
+            if (r[2] in KAPLAMA_ASAMALARI and r[6] != "tablo" and anahtar not in sira
+                    and not KAPL.ekstruzyon_disi(r[3], ekstruzyon)):
                 sira.append(anahtar)
     nolar = [k.no for k in kalemler]
     # no yalnız aşamanın ilk satırında: devam satırı Excel'de A sütununda birleşir
@@ -648,6 +872,8 @@ def _kaplama_kriterleri(bolum, kalemler, sonuclar, dil):
     satirlar, onceki, i = [], None, 0
     for asama, kriter in sira:
         rr = [kriter_satiri(std, _sinif(k, std), asama, kriter) for k in kalemler]
+        ad = KAPLAMA_KRITERI.get((std, asama, kriter))
+        sdler = [None if ad is None else _sd(r, ad) for r in sonuclar]
         yeni = asama != onceki
         i += yeni
         satirlar.append(Satir(
@@ -655,8 +881,9 @@ def _kaplama_kriterleri(bolum, kalemler, sonuclar, dil):
             spec=bolum["spec"], sorumlu=bolum["sorumlu"], karakteristik=kriter,
             frekans=rr[0][12], kayit=bolum["kayit"], denetim=Denetim(bolum["firma"]),
             kontrol=kaplama_kontrolu(asama, kriter),
-            kabul=(Metin(grupla(nolar, [kriter_degeri(r, dil) for r in rr], dil)),
-                   Metin(f"{std} {rr[0][13]}"))))
+            kabul=(Metin(grupla(nolar, [_kabul_metni(k, std, asama, kriter, r, x, dil)
+                                        for k, r, x in zip(kalemler, rr, sdler)], dil)),
+                   Metin(KAPL.atif_dili(f"{std} {rr[0][13]}", dil)))))
         onceki = asama
     return tuple(satirlar)
 

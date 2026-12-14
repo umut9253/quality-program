@@ -28,4 +28,4 @@ def test_kok_dizinde_daginik_betik_kalmaz():
     kok_py = sorted(p.name for p in KOK.glob("*.py"))
     assert kok_py == ["main.py"]
     assert not list(KOK.glob("app/*.bak"))
-    assert os.path.isfile(KOK / "tools" / "ice_aktarim" / "raw_certs.txt")
+    assert os.path.isfile(KOK / "arsiv" / "ice_aktarim" / "raw_certs.txt")

@@ -5,7 +5,7 @@ QSettings; gercek kayit defterine / data/'ya dokunulmaz)."""
 import importlib.util
 from pathlib import Path
 
-from PyQt6 import QtCore
+from PySide6 import QtCore
 
 YOL = Path(__file__).resolve().parent.parent / "tools" / "readme_ekran_goruntuleri.py"
 

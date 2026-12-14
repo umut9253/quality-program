@@ -27,7 +27,7 @@ os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "0")   # piksel ölçeksiz
 KOK = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(KOK))
 
-from PyQt6 import QtCore  # noqa: E402
+from PySide6 import QtCore  # noqa: E402
 
 # ── QSettings yalıtımı: uygulama modülleri içe aktarılmadan ÖNCE (tests/conftest.py ile aynı) ──
 _Gercek = QtCore.QSettings
@@ -47,8 +47,8 @@ QtCore.QSettings = _GeciciAyarlar
 _GeciciAyarlar.setDefaultFormat(_Gercek.Format.IniFormat)
 _GeciciAyarlar.setPath(_Gercek.Format.IniFormat, _Gercek.Scope.UserScope, _AYAR_KLASORU)
 
-from PyQt6.QtGui import QFontDatabase  # noqa: E402
-from PyQt6.QtWidgets import QApplication, QSplitter  # noqa: E402
+from PySide6.QtGui import QFontDatabase  # noqa: E402
+from PySide6.QtWidgets import QApplication, QSplitter  # noqa: E402
 
 from app import database, dil, kimlik, theme  # noqa: E402
 from app.itp import kayit as itp_kayit  # noqa: E402
@@ -58,7 +58,8 @@ from app import musteri as musteri_kural  # noqa: E402
 
 VARSAYILAN_DIZIN = KOK / "tools" / "public_kopya" / "ekran"
 GENISLIK, YUKSEKLIK = 1440, 900
-GENISLIK_ITP = 1600   # ITP formu 1440'ta düğme/alan metnini kesiyor
+GENISLIK_ITP = 1920   # ITP formu 1600'de düğme metnini kesiyor («Denetim kodları…» eklendi)
+GENISLIK_TABLO = 1920   # tablolu sayfalar 1440'ta hücre metnini «…» ile kısaltıyor (2026-12-14)
 FIRMA = "Example Pipe Co."
 KULLANICI, AD_SOYAD, SIFRE = "admin", "J. Smith", "Readme-Demo-2026"
 ACME = "ACME Gas Inc."
@@ -198,8 +199,8 @@ def _tr_en(tr, en):
     return {"tr": tr, "en": en}
 
 
-def _sartname_kaydi():
-    k = sartname_kural.kayit_kur(ACME, SARTNAME_AD)
+def _sartname_kaydi(musteri_id):
+    k = sartname_kural.kayit_kur(ACME, SARTNAME_AD, musteri_id=musteri_id)
     k.update(no="ACME-PS-01", rev="A", yayim_tarihi="2026-03-01",
              **{"not": "Fictional sample clauses for illustration."})
     k["gruplar"] = [{"id": "g1", "ad": _tr_en("Opsiyonel: üçüncü taraf gözetimi",
@@ -235,8 +236,9 @@ def _veritabani_kur(db):
     db.update_musteri(db.indeks("musteri", kartlar[GLOBEX]), dict(pasif, durum=musteri_kural.PASIF))
 
     # şartname: taslak eklenir, yürürlüğe alınır (kilitli kayıt yalnız bu yoldan oluşur)
-    db.add_sartname(_sartname_kaydi())
-    taslak2 = sartname_kural.kayit_kur("Northwind Energy Ltd.", "NW-QS-07 Quality Supplement")
+    db.add_sartname(_sartname_kaydi(kartlar[ACME]))
+    taslak2 = sartname_kural.kayit_kur(NORTHWIND, "NW-QS-07 Quality Supplement",
+                                       musteri_id=kartlar[NORTHWIND])
     taslak2["no"] = "NW-QS-07"
     db.add_sartname(taslak2)
     i = db.indeks("sartname", db._ids["sartname"][0])
@@ -342,7 +344,7 @@ def _cek(app, dizin, hizli):
         cek("01-home-dark.png", 0)
         if hizli:
             return yollar
-        cek("02-wps.png", 1)
+        cek("02-wps.png", 1, GENISLIK_TABLO)
         cek("03-standards.png", 3)
         cek("04-certificates.png", 4)
 
@@ -358,10 +360,10 @@ def _cek(app, dizin, hizli):
         sekme.listeye_don()
 
         w.sartname_page.refresh()
-        cek("06-specifications.png", 6)
+        cek("06-specifications.png", 6, GENISLIK_TABLO)
 
         d = MusterilerDialog(db, w)   # başlıklar kullanım yerinde çevrilir (09c8f19 ile düzeldi)
-        d.resize(1240, 520)
+        d.resize(1600, 520)
         d.show()
         for _ in range(3):
             app.processEvents()

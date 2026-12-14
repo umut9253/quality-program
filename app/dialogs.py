@@ -6,12 +6,12 @@ WPS ve PQR diyalogları sekmelidir (Genel / Detay / Paso-Paso / Testler);
 paso parametreleri ve test sonuçları artık tamamen UI üzerinden girilebilir.
 """
 
-from PyQt6.QtWidgets import (
+from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QFormLayout, QGridLayout, QTabWidget,
     QWidget, QScrollArea, QFrame, QLabel, QLineEdit, QComboBox, QTextEdit,
     QDateEdit, QDialogButtonBox, QMessageBox,
 )
-from PyQt6.QtCore import Qt, QDate
+from PySide6.QtCore import Qt, QDate
 
 from . import config as C
 from . import dil

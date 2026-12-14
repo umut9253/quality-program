@@ -6,16 +6,19 @@
 - İngilizce kip duman testi: program İngilizce açılır, tüm sayfalar ve başlıca pencereler dolaşılır;
   görünen metinlerde Türkçe karakter ya da çevrilmemiş katalog metni kalmaz (kurgusal veri ASCII)."""
 import ast
+import html as htmllib
+import json
 import os
 import re
 import string
+from html import parser as htmllib_parser
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest  # noqa: E402
-from PyQt6.QtCore import QSettings  # noqa: E402
-from PyQt6.QtWidgets import (QAbstractButton, QApplication, QComboBox, QGroupBox,  # noqa: E402
+from PySide6.QtCore import QSettings  # noqa: E402
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QComboBox, QGroupBox,  # noqa: E402
                              QLabel, QLineEdit, QTableWidget, QTabWidget, QWidget)
 
 from app import config as C, database, dil, kimlik as K  # noqa: E402
@@ -49,6 +52,29 @@ def _alanlar(metin):
 def test_her_sarili_metin_katalogda():
     eksik = [f"{d}:{s} {m!r}" for d, s, m in _sabitler() if m not in EN]
     assert eksik == []
+
+
+def test_y5_degisken_turkce_veri_cevrilmez():
+    """Y-5 (2026-12-09 denetim): _() yalnız sabit metni çevirir; _(KONTROLLER[k]["tr"]) gibi veriden
+    gelen Türkçe ad katalogda yok, EN kipte Türkçe kalır. Dile göre ad: kontrol.kontrol_adi."""
+    bulunan = []
+    for p in sorted((KOK / "app").rglob("*.py")):
+        for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+            if (isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "_"
+                    and n.args and isinstance(n.args[0], ast.Subscript)
+                    and isinstance(n.args[0].slice, ast.Constant) and n.args[0].slice.value == "tr"):
+                bulunan.append(f"{p.name}:{n.lineno}")
+    assert bulunan == []
+
+
+def test_y5_sayisal_cakisma_kontrol_adi_ingilizce():
+    from tests.test_kp_k0_sinif import _boru_sorusu
+    dil.ayarla("en")
+    try:
+        e = _boru_sorusu()
+        assert "Wall thickness" in str(e) and "Et kal" not in str(e)
+    finally:
+        dil.ayarla("tr")
 
 
 def test_secmeli_veri_degerleri_katalogda():
@@ -161,7 +187,7 @@ def test_ingilizce_kipte_turkce_metin_kalmaz(pencere):
         assert tur != "hata", a
         return False
     w.itp_page.editor._mesaj = _mesaj_yama
-    w.itp_page.editor.ornek_yukle("kurum_c")
+    w.itp_page.editor.ornek_yukle("ornek")
     QApplication.processEvents()
     editor = [m for m in _metinler(w.itp_page.editor)]
     sorunlar["itp düzenleyici"] = _sorunlu(editor)
@@ -226,3 +252,196 @@ def test_itp_dogrulama_mesajlari_ingilizce():
                   amac="doğalgaz")
     finally:
         dil.ayarla("tr")
+
+
+# ── tablet arayüzü (tablet/web): katalog bütünlüğü (spec 2026-11-25, §3.4) ──────
+WEB = KOK / "tablet" / "web"
+_JS_ANAHTAR = re.compile(r'\b(?:t|N_)\(\s*"((?:[^"\\]|\\.)*)"')
+_HTML_ANAHTAR = re.compile(r'\bdata-t(?:-aria)?="([^"]*)"')
+# kayıttaki (Türkçe) değerle karşılaştırma / renk eşlemesi anahtarları: ekranda t() ile çevrilir
+_JS_ISTISNA = {"İptal", "Geçti", "Başarısız"}
+
+
+def _js():
+    return (WEB / "app.js").read_text(encoding="utf-8")
+
+
+def _web_anahtarlar():
+    for m in _JS_ANAHTAR.finditer(_js()):
+        yield "app.js", json.loads(f'"{m.group(1)}"')
+    for m in _HTML_ANAHTAR.finditer((WEB / "index.html").read_text(encoding="utf-8")):
+        yield "index.html", htmllib.unescape(m.group(1))
+
+
+def _js_dizgeleri(kaynak):
+    """(başlangıç, değer) çiftleri: yorumlar atlanır, ' ve " dizgeleri çözülür. Düzenli ifade
+    sabitleri tırnak içermemeli (app.js'te \\x22 kullanılır); sonda dizge açık kalırsa hata."""
+    i, n = 0, len(kaynak)
+    while i < n:
+        c = kaynak[i]
+        if kaynak.startswith("//", i):
+            i = kaynak.find("\n", i)
+            i = n if i < 0 else i
+        elif kaynak.startswith("/*", i):
+            i = kaynak.index("*/", i) + 2
+        elif c in "\"'":
+            j = i + 1
+            while kaynak[j] != c:
+                assert kaynak[j] != "\n", f"kapanmamış dizge: {kaynak[i:i + 40]!r}"
+                j += 2 if kaynak[j] == "\\" else 1
+            yield i, kaynak[i + 1:j]
+            i = j + 1
+        else:
+            i += 1
+
+
+def _yer_tutucu_anahtarlari(nesne):
+    """{ ad: x, d: f(a, {k: 1}) } -> {"ad", "d"} (yalnız en dış düzeyin anahtarları)."""
+    ic, derin, parcalar, bas, i = nesne[1:-1], 0, [], 0, 0
+    while i < len(ic):
+        c = ic[i]
+        if c in "\"'":
+            i = ic.index(c, i + 1)
+        elif c in "{([":
+            derin += 1
+        elif c in "})]":
+            derin -= 1
+        elif c == "," and derin == 0:
+            parcalar.append(ic[bas:i])
+            bas = i + 1
+        i += 1
+    parcalar.append(ic[bas:])
+    return {m.group(1) for p in parcalar if (m := re.match(r"\s*(\w+)\s*:", p))}
+
+
+def test_web_her_t_anahtari_katalogda():
+    eksik = [f"{d}: {m!r}" for d, m in _web_anahtarlar() if m not in EN]
+    assert eksik == []
+    assert len({m for _, m in _web_anahtarlar()}) > 100           # tarayıcı çalışıyor mu
+
+
+def test_web_t_cagrilari_yer_tutucularla_uyumlu():
+    """t("{d} kayıt", {d: 5}): metindeki her {ad} için nesnede değer var, fazlası yok."""
+    js, sorunlar = _js(), []
+    for m in re.finditer(r'\bt\(\s*"((?:[^"\\]|\\.)*)"\s*(,\s*\{)?', js):
+        metin = json.loads(f'"{m.group(1)}"')
+        beklenen = _alanlar(metin)
+        verilen = set()
+        if m.group(2):
+            bas = m.end() - 1
+            derin, j = 0, bas
+            while True:
+                derin += (js[j] == "{") - (js[j] == "}")
+                j += 1
+                if derin == 0:
+                    break
+            verilen = _yer_tutucu_anahtarlari(js[bas:j])
+        if sorted(verilen) != beklenen:
+            sorunlar.append(f"{metin!r}: metinde {beklenen}, çağrıda {sorted(verilen)}")
+    assert sorunlar == []
+
+
+def test_web_cevrilmemis_turkce_metin_kalmaz():
+    js, sorunlar = _js(), []
+    dizgeler = list(_js_dizgeleri(js))
+    assert len(dizgeler) > 200
+    for bas, deger in dizgeler:
+        if TR.search(deger) and deger not in _JS_ISTISNA and not re.search(
+                r'\b(?:t|N_)\(\s*$', js[:bas]):
+            sorunlar.append(deger)
+    assert sorunlar == []
+    html = (WEB / "index.html").read_text(encoding="utf-8")
+    tutucu = _HtmlTarayici()
+    tutucu.feed(html)
+    assert tutucu.sorunlar == []
+
+
+class _HtmlTarayici(htmllib_parser.HTMLParser):
+    """index.html: data-t / data-t-aria olmayan öğede Türkçe görünen metin ya da aria-label kalmaz.
+    .marka metnini app.js (markaYaz) yazar."""
+    VOID = {"meta", "link", "br", "input", "img", "hr"}
+
+    def __init__(self):
+        super().__init__()
+        self.yigin, self.sorunlar = [], []
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        kapsam = "data-t" in a or "marka" in (a.get("class") or "").split()
+        if "aria-label" in a and TR.search(a["aria-label"]) and "data-t-aria" not in a:
+            self.sorunlar.append(f"<{tag} aria-label={a['aria-label']!r}>")
+        if tag not in self.VOID:
+            self.yigin.append(kapsam)
+
+    def handle_endtag(self, tag):
+        if tag not in self.VOID and self.yigin:
+            self.yigin.pop()
+
+    def handle_data(self, veri):
+        if TR.search(veri) and not any(self.yigin):
+            self.sorunlar.append(veri.strip())
+
+def test_std_guncelleme_durumu_tek_ad():
+    """Kullanıcı kararı 2026-11-25: "guncelleme" durumunun görünen adı her yerde "Güncelleme Var"."""
+    for yol in ("app/pages.py", "app/ozet.py", "app/sunucu.py", "tablet/web/app.js"):
+        kaynak = (KOK / yol).read_text(encoding="utf-8")
+        assert "ürüm var" not in kaynak, yol
+    assert 'N_("Güncelleme Var"), "dikkatli"' in (KOK / "tablet/web/app.js").read_text(encoding="utf-8")
+    assert 'N_("Güncelleme Var")]' in (KOK / "app/sunucu.py").read_text(encoding="utf-8")
+    assert EN["Güncelleme Var"] == "Update Available"
+    assert "Yeni sürüm var" not in EN and "Güncelleme var" not in EN
+
+
+
+def test_std_durum_adlari_tek_ad():
+    """Kullanici karari 2026-11-26: durum adlari her yerde masaustu Standartlar sayfasindaki Baslik Bicimi;
+    "Elle kontrol" ve kucuk harfli bicimler kaynaklarda gecmez."""
+    yasak = ("Elle kontrol", "Manuel kontrol\"", "Kontrol hatası\"", "Kontrol edilmedi\"",
+             "Elle kontrol bekliyor", "elle kontrol bekliyor")
+    for yol in ("app/sunucu.py", "tablet/web/app.js", "app/pages.py", "app/ozet.py"):
+        kaynak = (KOK / yol).read_text(encoding="utf-8")
+        for y in yasak:
+            assert y not in kaynak, (yol, y)
+    sunucu = (KOK / "app/sunucu.py").read_text(encoding="utf-8")
+    js = (KOK / "tablet/web/app.js").read_text(encoding="utf-8")
+    for ad in ("Manuel Kontrol", "Kontrol Hatası", "Kontrol Edilmedi"):
+        assert 'N_("%s")' % ad in sunucu, ad
+        assert 'N_("%s")' % ad in js, ad
+        assert ad in EN, ad
+    assert EN["Manuel Kontrol"] == "Manual Check"
+    assert EN["Kontrol Hatası"] == "Check Error"
+    assert EN["Kontrol Edilmedi"] == "Not Checked"
+    assert 't("Manuel Kontrol Bekliyor")' in js
+    assert "Manuel Kontrol Bekliyor" in (KOK / "app/pages.py").read_text(encoding="utf-8")
+    for eski in ("Elle kontrol", "Elle kontrol bekliyor", "Manuel kontrol", "Kontrol hatası", "Kontrol edilmedi"):
+        assert eski not in EN, eski
+
+
+def test_tablet_form_kaybi_onayi():
+    """Kullanici karari 2026-11-26 (V-TE-22): kaydedilmemis form degisikligi varken bolum gecisi, Yenile,
+    panel kapatma, cikis once sorar; sekme kapanirken beforeunload."""
+    js = (KOK / "tablet/web/app.js").read_text(encoding="utf-8")
+    soru = "Kaydedilmemiş değişiklikler kaybolacak. Devam edilsin mi?"
+    assert 'window.confirm(t("%s"))' % soru in js
+    assert soru in EN
+    assert "beforeunload" in js
+    assert "function kaybiOnayla()" in js
+    assert "if (kaybiOnayla()) { durum.form = null; yenile(); }" in js
+    assert 'getElementById("cikis").onclick = function () { if (kaybiOnayla())' in js
+    assert "history.replaceState" in js
+
+
+def test_tablet_itp_belge_satiri_ham_sablon_anahtari_gostermez():
+    """app.js 'Belge' satırı sunucunun görünen adını (sablon_adi) kullanır, ham kodu değil."""
+    js = (KOK / "tablet" / "web" / "app.js").read_text(encoding="utf-8")
+    assert 'd.sablon + ")"' not in js and "d.sablon_adi" in js
+
+
+def test_d7_olu_anahtarlar_katalogda_yok():
+    """D-7 (2026-12-09 denetim): app / tablet / main.py / tools içinde kullanılmayan anahtarlar silindi.
+    «{ad} müşterisinin varsayılan şartnameleri seçilsin mi?» tablet t() ile kullanıldığı için kalır."""
+    from app.dil_en import EN
+    olu = ["Tema", "boş = sınırsız", "mm, bar, % …", "en az", "en çok",
+           "{ad}: en az ve en çok birlikte girilmeli.", "{ad} sayı değil: '{t}'", "Kalem"]
+    assert [k for k in olu if k in EN] == []
+    assert "{ad} müşterisinin varsayılan şartnameleri seçilsin mi?" in EN

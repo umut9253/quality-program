@@ -75,13 +75,13 @@ def ozet(wps, pqr, std, cert, bugun, uyari_gun=C.CERT_UYARI_GUN):
     ekle("kritik", pqr_bas, _("{d} PQR başarısız: {d2}").format(d=len(pqr_bas), d2=_adlar(pqr_bas)), "pqr")
     yakin = sorted(durum["yakinda"], key=lambda c: c.get("bitis") or "")
     ekle("uyari", yakin, _("{d} sertifika {uyari_gun} gün içinde dolacak: {d2}").format(d=len(yakin), uyari_gun=uyari_gun, d2=_adlar([{'no': _cert_adi(c)} for c in yakin])), "cert")
-    ekle("uyari", std_gunc, _("{d} standartta yeni sürüm var: {d2}").format(d=len(std_gunc), d2=_adlar(std_gunc)),
+    ekle("uyari", std_gunc, _("{d} standartta güncelleme var: {d2}").format(d=len(std_gunc), d2=_adlar(std_gunc)),
          "std")
     ekle("uyari", wps_pqrsiz, _("{d} WPS'in bağlı PQR'si yok: {d2}").format(d=len(wps_pqrsiz), d2=_adlar(wps_pqrsiz)),
          "wps")
     ekle("uyari", wps_rev, _("{d} WPS revizyon bekliyor: {d2}").format(d=len(wps_rev), d2=_adlar(wps_rev)), "wps")
     ekle("bilgi", pqr_bek, _("{d} PQR test sonucu bekliyor: {d2}").format(d=len(pqr_bek), d2=_adlar(pqr_bek)), "pqr")
-    ekle("bilgi", std_kontrol, _("{d} standart elle kontrol bekliyor (manuel / hata / hiç kontrol edilmedi)").format(d=len(std_kontrol)), "std")
+    ekle("bilgi", std_kontrol, _("{d} standart manuel kontrol bekliyor (manuel / hata / hiç kontrol edilmedi)").format(d=len(std_kontrol)), "std")
     ekle("bilgi", durum["belirsiz"], _("{d} sertifikanın bitiş tarihi yok").format(d=len(durum['belirsiz'])),
          "cert")
     dikkat.sort(key=lambda x: SEVIYELER.index(x["seviye"]))   # kararlı: grup içi sıra korunur

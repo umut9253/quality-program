@@ -7,14 +7,14 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest  # noqa: E402
-from PyQt6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from app import database, kimlik as K  # noqa: E402
 from app import itp_page  # noqa: E402
 from app.itp import kayit as R  # noqa: E402
 from app import musteri as musteri_kural  # noqa: E402
 from app.itp_sekme import ITPSekme  # noqa: E402
-from PyQt6.QtWidgets import QMessageBox  # noqa: E402
+from PySide6.QtWidgets import QMessageBox  # noqa: E402
 from tests import _musteri_sahte as sahte  # noqa: E402
 from tests._musteri_sahte import UcSecim  # noqa: E402
 
@@ -85,11 +85,19 @@ def sekme(db, c=None):
     return ITPSekme(db, mesaj=c.mesaj, girdi=c.girdi, uc_secenek=c.uc_secenek), c
 
 
+def kaydet_onizlemeli(e):
+    """V-KP-74 kararı (2026-12-09, kp-k0) «Önce önizleme göster»: güncel önizleme yoksa ilk Kaydet
+    yalnız Oluştur'u çalıştırıp önizlemeyi gösterir (kaydetmez); kullanıcı ikinci kez basar."""
+    if e.dokuman is None:
+        assert not e.kaydet()
+    return e.kaydet()
+
+
 def ornek_kaydet(s, no="QP-1"):
     s.yeni()
     s.editor.ornek_yukle("kurum_as")
     s.editor.alanlar["dokuman_no"].setText(no)
-    assert s.editor.kaydet()
+    assert kaydet_onizlemeli(s.editor)
 
 
 def test_baslangicta_liste_ekrani(app, db):
@@ -109,7 +117,7 @@ def test_ayni_kaydi_tekrar_kaydetmek_gunceller(app, db):
     s, _ = sekme(db)
     ornek_kaydet(s)
     s.editor.alanlar["proje"].setText("Değişti")
-    assert s.editor.kaydet()
+    assert kaydet_onizlemeli(s.editor)
     assert len(db.get_itp()) == 1 and db.get_itp()[0]["baslik"]["proje"] == "Değişti"
 
 
@@ -118,7 +126,7 @@ def test_bos_dokuman_no_kaydedilmez(app, db):
     s.yeni()
     s.editor.ornek_yukle("kurum_as")
     s.editor.alanlar["dokuman_no"].setText("")
-    assert not s.editor.kaydet() and db.get_itp() == []
+    assert not kaydet_onizlemeli(s.editor) and db.get_itp() == []
     assert c.mesajlar[-1][0] == "hata" and "Doküman No" in c.mesajlar[-1][2]
 
 
@@ -175,6 +183,9 @@ def test_kapatilabilir_kaydet_secenegi_kaydeder(app, db):
     s, _ = sekme(db, Cevaplar(uc="kaydet"))
     ornek_kaydet(s)
     s.editor.alanlar["proje"].setText("son hal")
+    # V-KP-74 (2026-12-09, kp-k0): «Kaydet» seçeneği de önce önizleme gösterir; kapanmaz, kaydetmez
+    assert not s.kapatilabilir() and db.get_itp()[0]["baslik"]["proje"] != "son hal"
+    assert s.editor.dokuman is not None and s.currentWidget() is s.editor
     assert s.kapatilabilir() and db.get_itp()[0]["baslik"]["proje"] == "son hal"
 
 
@@ -215,7 +226,7 @@ def test_baska_yerde_degisen_kayit_cakisma_mesaji(app, db):
     database.kayit_guncelle(db._c, "itp", kid, dict(db.get_itp()[0], rev="0"), surum,
                             "tablet", "tablet")
     s.editor.alanlar["proje"].setText("çakışan")
-    assert not s.editor.kaydet()
+    assert not kaydet_onizlemeli(s.editor)
     assert c.mesajlar[-1][0] == "hata" and "değiştirildi" in c.mesajlar[-1][2]
 
 
@@ -277,7 +288,7 @@ def test_tema_degisiminde_acik_kayit_korunur(pencere):
 
 
 def test_kapanis_olayi_reddedilir(pencere):
-    from PyQt6.QtGui import QCloseEvent
+    from PySide6.QtGui import QCloseEvent
     s = pencere.itp_page
     s.uc_secenek = lambda *a: "vazgec"
     ornek_kaydet(s)
@@ -388,7 +399,9 @@ def _yururlukte_sartname(db):
     satir = {a: {"tr": "", "en": ""} for a in S.SATIR_ALANLARI}
     satir["karakteristik"] = {"tr": "Kar", "en": "Char"}
     satir["kabul"] = {"tr": "Şartname şartı", "en": "Spec requirement"}
-    v = dict(S.kayit_kur("KURUM", "Test Şartnamesi"), rev="1", maddeler=[
+    # 2026-12-07: şartname siparişin müşterisine (örnek müşteri) ait olmalı
+    v = dict(S.kayit_kur("KURUM", "Test Şartnamesi", musteri_id=_kart_id(db, ORNEK_MUSTERI)),
+             rev="1", maddeler=[
         {"id": "m1", "kontrol": "et_kalinligi", "grup": "", "kaynak": "5.2", "tur": "ek_satir",
          "satir": satir, "yeni_bolum": None}])
     kid = db.add_sartname(v)
@@ -403,7 +416,7 @@ def _secimli_kaydet(s, kid):
     s.editor.alanlar["dokuman_no"].setText("QP-1")
     s.editor._sartname_sec = lambda satirlar, secim: ([{"id": kid, "gruplar": []}], False)
     s.editor.sartname_sec()
-    assert s.editor.kaydet()
+    assert kaydet_onizlemeli(s.editor)
 
 
 def test_5c2_secim_kaydedilir_ve_acilinca_geri_gelir(app, db):
@@ -442,7 +455,8 @@ def _iki_yerine_sartname(db):
         satir = {a: {"tr": "", "en": ""} for a in S.SATIR_ALANLARI}
         satir["karakteristik"] = {"tr": "Kar", "en": "Char"}
         satir["kabul"] = {"tr": kabul, "en": kabul}
-        v = dict(S.kayit_kur("KURUM", ad), rev="1", maddeler=[
+        v = dict(S.kayit_kur("KURUM", ad, musteri_id=_kart_id(db, ORNEK_MUSTERI)), rev="1",
+                 maddeler=[
             {"id": "m1", "kontrol": "et_kalinligi", "grup": "", "kaynak": "5", "tur": "ek_satir",
              "satir": satir, "yeni_bolum": None, "etki": "yerine"}])
         kid = db.add_sartname(v)
@@ -459,7 +473,10 @@ def _cevapsiz_kaydet(s, kidler):
     s.editor._sartname_sec = lambda satirlar, secim: ([{"id": k, "gruplar": []} for k in kidler],
                                                       False)
     s.editor.sartname_sec()
-    assert s.editor.kaydet()                      # «Oluştur»a basmadan: soru cevaplanmadı
+    # kod partisi I (V-5d2-10): Kaydet artık önce Oluştur'u çalıştırır (soru sorulur); cevapsız soru
+    # bırakan eski / bozuk kaydı kurmak için kayıt işlevi doğrudan çağrılır («Oluştur»a basılmadı)
+    assert s.editor.on_kaydet(s.editor.girdi_verisi())
+    s.editor.degisti = False                      # kaydet() başarıda yaptığı gibi
 
 
 @pytest.mark.parametrize("islem", ["onayla", "yeni_rev"])
@@ -513,7 +530,7 @@ def test_5c3_duzeltme_kaydedilir_ve_acilinca_uygulanir(app, db):
     s.editor.tree.setCurrentItem(oge)
     s.editor._duzelt_sor = lambda satir, mevcut: ("frekans", "Her 5 boruda")
     s.editor.hucre_duzelt()
-    assert s.editor.kaydet()
+    assert kaydet_onizlemeli(s.editor)
     s.listeye_don()
     s.ac(0)
     satir = next(x for b in s.editor.dokuman.bolumler for x in b.satirlar
@@ -528,7 +545,7 @@ def _aktar_sonra_degistir(s, tmp_path, monkeypatch):
     ornek_kaydet(s)
     assert s.editor.excel_aktar()
     s.editor.alanlar["proje"].setText("Aktarımdan sonra değişti")
-    assert s.editor.kaydet()
+    assert kaydet_onizlemeli(s.editor)
     s.listeye_don()
 
 
@@ -577,7 +594,7 @@ def _kurum_as_kuralli_aktar_onayla(db, kart_ad, belge_adi, tmp_path, monkeypatch
     s.editor.ornek_yukle("kurum_as")
     s.editor._musteri_ata(kid, belge_adi if belge_adi != kart_ad else None)
     s.editor.alanlar["dokuman_no"].setText("QP-1")
-    assert s.editor.kaydet() and (not aktar or s.editor.excel_aktar())
+    assert kaydet_onizlemeli(s.editor) and (not aktar or s.editor.excel_aktar())
     s.listeye_don()
     s.onayla(0)
     return c.mesajlar, db.get_itp()[0]
@@ -639,7 +656,7 @@ def test_g4_musterisiz_kayit_reddedilir(app, db):
     s.yeni()
     s.editor.ornek_yukle("kurum_as")
     s.editor._musteri_ata(None)
-    assert not s.editor.kaydet() and db.get_itp() == []
+    assert not kaydet_onizlemeli(s.editor) and db.get_itp() == []
     assert c.mesajlar[-1][0] == "hata" and "Müşteri seçilmedi" in c.mesajlar[-1][2]
 
 
@@ -651,7 +668,7 @@ def test_g4_secilen_musteri_kayda_gider(app, db):
     diger = _kart_id(db, DIGER_MUSTERI)
     s.editor._musteri_sec = lambda secili: diger
     s.editor.musteri_sec()
-    assert s.editor.kaydet()
+    assert kaydet_onizlemeli(s.editor)
     v = db.get_itp()[0]
     assert v["musteri_id"] == diger and v["baslik"]["musteri"] == DIGER_MUSTERI
 
@@ -734,7 +751,7 @@ def test_g4_ad_degisince_acik_duzenleyici_esitlenir_ve_kaydedilir(app, db, monke
     assert s.editor.alanlar["musteri"].text() == "YENİ ÜNVAN A.Ş."
     assert not s.editor.degisti and s.editor.dokuman is not None
     s.editor.alanlar["proje"].setText("ad sonrası")
-    assert s.editor.kaydet()                                  # sürüm yenilendi: çakışma yok
+    assert kaydet_onizlemeli(s.editor)                                  # sürüm yenilendi: çakışma yok
     v = db.get_itp()[0]
     assert v["baslik"]["musteri"] == "YENİ ÜNVAN A.Ş." and v["baslik"]["proje"] == "ad sonrası"
     assert [m for m in c.mesajlar if m[0] == "hata"] == []
@@ -748,7 +765,7 @@ def test_g4_ad_degisince_kaydedilmemis_girdi_korunur(app, db, monkeypatch):
     s.musterileri_ac()
     assert s.editor.alanlar["musteri"].text() == "YENİ ÜNVAN A.Ş."
     assert s.editor.alanlar["proje"].text() == "yarım kalan" and s.editor.degisti
-    assert s.editor.kaydet()
+    assert kaydet_onizlemeli(s.editor)
     assert db.get_itp()[0]["baslik"]["proje"] == "yarım kalan"
 
 
@@ -891,7 +908,7 @@ def test_vm4_birlestirmede_acik_duzenleyici_hedefe_esitlenir_ve_kaydedilir(app, 
     diger = _kart_id(db, DIGER_MUSTERI)
     assert s.editor.musteri_id == diger and s.editor.alanlar["musteri"].text() == DIGER_MUSTERI
     assert s.editor.alanlar["proje"].text() == "yarım kalan"
-    assert s.editor.kaydet()
+    assert kaydet_onizlemeli(s.editor)
     v = db.get_itp()[0]
     assert (v["musteri_id"], v["baslik"]["musteri"], v["baslik"]["proje"]) == (
         diger, DIGER_MUSTERI, "yarım kalan")
@@ -954,7 +971,7 @@ def test_v_m_9_pasif_musteri_taslak_kaydedilemez_onay_kopya_yeni_rev_reddedilir_
     s.ac(0)                                                          # açılıp okunur
     assert s.currentWidget() is s.editor
     s.editor.alanlar["proje"].setText("Değişti")
-    assert not s.editor.kaydet()
+    assert not kaydet_onizlemeli(s.editor)
     assert c.mesajlar[-1] == ("hata", "Kaydedilemedi", beklenen)
     assert len(db.get_itp()) == 1 and db.get_itp()[0]["baslik"]["proje"] != "Değişti"
 
@@ -1286,7 +1303,7 @@ def test_vm31_ozel_belge_adi_kaydedilir_listede_not_kart_adi_degisince_ezilmez_k
     s.editor._musteri_sec = lambda secili: diger
     s.editor._belge_adi_sor = lambda varsayilan, kart_adi: f"KURUM_B / {varsayilan}"
     s.editor.musteri_sec()
-    assert s.editor.kaydet()
+    assert kaydet_onizlemeli(s.editor)
     v = db.get_itp()[0]
     assert v["musteri_id"] == diger and v["musteri_ozel_ad"] == kurum_b == v["baslik"]["musteri"]
     s.listeye_don()
@@ -1311,7 +1328,7 @@ def test_vm31_acik_duzenleyicide_ozel_ad_musteriler_penceresinden_sonra_korunur(
     s.editor.belge_adi_duzenle()
     s.musterileri_ac()                                                 # _musteri_esitle
     assert s.editor.musteri_ozel_ad == "KURUM_B / X" and s.editor.baslik_oku().musteri == "KURUM_B / X"
-    assert s.editor.kaydet() and db.get_itp()[0]["musteri_ozel_ad"] == "KURUM_B / X"
+    assert kaydet_onizlemeli(s.editor) and db.get_itp()[0]["musteri_ozel_ad"] == "KURUM_B / X"
 
 
 

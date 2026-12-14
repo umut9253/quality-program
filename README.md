@@ -3,7 +3,7 @@
 Kaynak / kaplama / boru üretiminde kalite birimleri için masaüstü uygulaması.
 *A desktop quality-management app for welding, coating and line-pipe QC teams (Turkish UI, English option).*
 
-**Python 3.13 · PyQt6 · SQLite (WAL) · çift tema · TR/EN arayüz · HTTPS tablet istemcisi**
+**Python 3.13 · PySide6 · SQLite (WAL) · çift tema · TR/EN arayüz · HTTPS tablet istemcisi**
 
 ## Ekran görüntüleri
 
@@ -19,6 +19,20 @@ Kaynak / kaplama / boru üretiminde kalite birimleri için masaüstü uygulamas�
 
 ![Customer list](docs/ekran/07-customers.png)
 
+### Tablet
+
+*Browser / Android client served by the desktop app over HTTPS on the local network.
+In the ITP previews, standard-derived content is blurred (no standard data in this repository).*
+
+| | |
+| --- | --- |
+| ![Tablet — login](docs/ekran/08-tablet-login.png) | ![Tablet — home](docs/ekran/09-tablet-home.png) |
+| ![Tablet — WPS list](docs/ekran/10-tablet-wps.png) | ![Tablet — certificate detail](docs/ekran/11-tablet-certificate-detail.png) |
+| ![Tablet — ITP list](docs/ekran/12-tablet-itp-list.png) | ![Tablet — ITP editor with page preview (landscape)](docs/ekran/13-tablet-itp-editor.png) |
+| ![Tablet — ITP page preview (portrait, Form / Preview switch)](docs/ekran/14-tablet-itp-portrait.png) | ![Tablet — correct a cell](docs/ekran/15-tablet-itp-correct-cell.png) |
+
+![Tablet — device approval by the administrator](docs/ekran/16-tablet-device-approval.png)
+
 ## Ne yapar
 
 - **WPS / PQR takibi:** kaynak prosedürleri ve nitelendirme kayıtları, ilişkili kayıt kontrolü, kaynak şematiği.
@@ -26,10 +40,13 @@ Kaynak / kaplama / boru üretiminde kalite birimleri için masaüstü uygulamas�
   isteğe bağlı Gemini + Google Search ile haftalık otomatik sürüm taraması.
 - **Sertifika takibi:** bitiş tarihine göre geçerli / yakında / dolmuş durumu.
 - **ITP / Kalite Planı oluşturucu:** sipariş kalemlerinden (PSL, grade, çap, et kalınlığı, kaplama)
-  Excel ITP (EN) ve KP (TR) üretir; şartname kütüphanesiyle müşteri şartnamesi farklarını uygular;
-  taslak / onaylı / revize akışı.
+  Excel ITP (EN) ve KP (TR) üretir; kaplama standardı kalem bazında (ISO 21809-1/-2, DIN 30670-1);
+  şartname kütüphanesiyle müşteri şartnamesi farklarını uygular (şartname standardı ezer), sayısal
+  çakışmaları sorar; 3rd Party / müşteri denetim kodları; taslak / onaylı / revize akışı; Excel aktarımı arka planda.
 - **Kullanıcılar ve yetki:** roller, hesap kilidi, oturum; her değişiklik kim/önce/sonra ile kaydedilir.
-- **Tablet:** yerel ağda HTTPS sunucu + web arayüzü + Android APK derleyici.
+- **Tablet:** yerel ağda HTTPS sunucu + web arayüzü + Android APK derleyici. Tablette kayıtlar
+  okunur, ITP/KP oluşturulur, düzenlenir, sayfa önizlemesiyle görülür, hücre düzeltilir ve onaylanır
+  (müşteriye Excel aktarımı yalnız masaüstünden). Her yeni tablet bir kez Yönetici onayıyla eşlenir.
 - **Türkçe arama:** İ/I/ı/i katlamalı arama (`app/search_utils.py`).
 
 ## Standart verisi bu depoda YOK
@@ -41,6 +58,7 @@ API 5L, ISO 21809 gibi standartların tablo değerleri ve madde metinleri telif 
 | --- | --- |
 | `app/itp/veri/api5l_47.py` | API 5L tablo/parametre yapısı, değerler boş |
 | `app/itp/veri/iso21809.py` | ISO 21809 kriter/kalınlık yapısı, değerler boş |
+| `app/itp/veri/din30670.py` | DIN 30670-1 kriter/kalınlık yapısı, değerler boş |
 | `app/itp/sablon/*.py` | ITP / KP bölüm düzeni, her bölümde görünür yer tutucu satır |
 
 Bu yüzden program açılır ve tüm modüller çalışır, ancak ITP/KP hesapları kabul kriteri üretmez
@@ -52,7 +70,7 @@ nedenle depoda yoktur; ITP akış testlerinden veri gerektirenler
 ## Çalıştırma
 
 ```bash
-pip install PyQt6 requests openpyxl
+pip install PySide6 requests openpyxl
 python main.py
 ```
 

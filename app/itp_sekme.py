@@ -10,7 +10,7 @@ liste yenilense de aynı kayda, açıldığı sürümle yazılır (2026-10-31 de
 import collections.abc
 from datetime import date
 
-from PyQt6.QtWidgets import (QHBoxLayout, QHeaderView, QInputDialog, QLineEdit, QMessageBox,
+from PySide6.QtWidgets import (QHBoxLayout, QHeaderView, QInputDialog, QLineEdit, QMessageBox,
                              QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem,
                              QVBoxLayout, QWidget)
 
@@ -49,7 +49,8 @@ class ITPSekme(QStackedWidget):
                               musteriler=db.musteri_sozlugu, musteri_yonet=self.musterileri_ac,
                               musteri_ekle=self._musteri_ekle,
                               musteri_aktiflestir=self._musteri_aktiflestir,
-                              musteri_anahtar=self._musteri_anahtar)
+                              musteri_anahtar=self._musteri_anahtar,
+                              kayit_anahtari=lambda: self.acik)
         self.addWidget(self.liste)
         self.addWidget(self.editor)
         self.refresh()
@@ -173,7 +174,18 @@ class ITPSekme(QStackedWidget):
     def _aktif_musteri_var(self):
         return any(k.get("durum") == musteri_kural.AKTIF for k in self.db.get_musteri())
 
+    def excel_bekleniyor(self):
+        """Excel aktarımı sürerken sonucu kaybettirecek ya da başka kayda yazdıracak geçişler
+        (listeye dönüş, başka kayıt açma, onay, tema/dil yeniden kurulumu, kapanış) engellenir.
+        Engellendiyse kullanıcıya söylenir ve True döner."""
+        if not self.editor.excel_calisiyor():
+            return False
+        self._mesaj("bilgi", _("Excel aktarımı"), _("Excel aktarımı sürüyor; bitmesini bekleyin."))
+        return True
+
     def yeni(self):
+        if self.excel_bekleniyor():
+            return
         if not self._aktif_musteri_var():     # müşteri yoksa ITP yok: önce müşteri eklenir
             if self._mesaj("soru", _("Müşteri yok"), _(
                     "ITP / Kalite Planı oluşturmak için önce müşteri eklemelisiniz. "
@@ -282,6 +294,8 @@ class ITPSekme(QStackedWidget):
         e._musteri_ata(e.musteri_id, e.musteri_ozel_ad)   # V-M-31: özel belge adı ezilmez
 
     def ac(self, i, olustur=True):
+        if self.excel_bekleniyor():
+            return
         anahtar = self.db.anahtar("itp", i)
         try:
             self.editor.kaydi_yukle(self.db.get_itp()[i], olustur)
@@ -304,7 +318,7 @@ class ITPSekme(QStackedWidget):
         return secim == "atla"
 
     def listeye_don(self):
-        if not self._kaydedilmemis_sor():
+        if self.excel_bekleniyor() or not self._kaydedilmemis_sor():
             return False
         self.acik = None
         self.refresh()
@@ -312,7 +326,7 @@ class ITPSekme(QStackedWidget):
         return True
 
     def kapatilabilir(self):
-        return self._kaydedilmemis_sor()
+        return not self.excel_bekleniyor() and self._kaydedilmemis_sor()
 
     # ── yazma ──────────────────────────────────────────────────────
     def _yaz(self, baslik, fn):
@@ -354,15 +368,30 @@ class ITPSekme(QStackedWidget):
             _("{d}  Rev.{d2}  ·  Taslak").format(d=self.db.get_itp()[i]['no'], d2=self.db.get_itp()[i]['rev']))
         return True
 
-    def _aktarim(self, dokuman):
-        if self.acik is None:
-            return
-        def yaz():
-            i = self.db.indeks("itp", self.acik[0])
-            self.db.update_itp(i, R.aktarim_kaydi(self.db.get_itp()[i], dokuman),
-                               anahtar=self.acik)
-            self.acik = self.db.anahtar("itp", self.db.indeks("itp", self.acik[0]))
-        self._yaz(_("Aktarım kayda geçmedi"), yaz)
+    def _aktarim(self, dokuman, anahtar):
+        """Aktarılan belgeyi `anahtar`daki kayda (`son_aktarim`) yazar: aktarım BAŞLARKEN açık olan
+        kayıt; bittiğinde açık olan değil (bağımsız inceleme Y-1). Kayıt yazılamazsa istisna fırlatır;
+        çağıran nedeni dosya yoluyla TEK iletide gösterir. Liste tazelemesi kaydın parçası değildir:
+        sekme yok edilmişse tazeleme atlanır, yazılmış kayıt hata sayılmaz (D-a)."""
+        if anahtar is None:
+            raise R.KayitHatasi(_("Aktarılan belge kayıtlı değil."))
+        try:
+            i = self.db.indeks("itp", anahtar[0])
+            if i is None:
+                raise CakismaHatasi(_("Kayıt başka bir cihazda silinmiş."))
+            self.db.update_itp(i, R.aktarim_kaydi(self.db.get_itp()[i], dokuman), anahtar=anahtar)
+        except CakismaHatasi as e:
+            self._liste_tazele()
+            raise CakismaHatasi(f"{e} " + _("Kaydı yeniden açıp tekrar aktarın.")) from e
+        if self.acik is not None and self.acik[0] == anahtar[0]:
+            self.acik = self.db.anahtar("itp", self.db.indeks("itp", anahtar[0]))
+        self._liste_tazele()
+
+    def _liste_tazele(self):
+        try:
+            self.refresh()
+        except RuntimeError:     # sekme yok edilmiş (ör. program kapanırken); kayıt etkilenmez
+            pass
 
     def _guncel_indeks(self, anahtar):
         """Diyalogdan sonra: kayıt hâlâ var mı, şimdiki indeksi (liste 3 sn'de yenilenir)."""
@@ -378,19 +407,16 @@ class ITPSekme(QStackedWidget):
         return self._yaz(baslik, lambda: fn(v, self.db.musteri_sozlugu()))
 
     def onayla(self, i):
+        if self.excel_bekleniyor():          # Y-3: kilit, aktarım kayda geçmeden alınmasın
+            return
         if not self._musteri_hazir(_("Onaylanamadı"), R.musteri_kontrol, self.db.get_itp()[i]):
             return
         # Kayıt kimliği diyalogdan ÖNCE (CLAUDE.md: indeks diyalog sırasında kayabilir)
         anahtar = self.db.anahtar("itp", i)
         if (R.aktarimdan_sonra_degisti(self.db.get_itp()[i], self.db.firma().ad,
-                                       self.db.sartname_sozlugu(), self.db.musteri_sozlugu())
-                and not self._mesaj("soru", _("Müşteri onayı"), _(
-                    "Bu kaydın bugün oluşturulan dokümanı son Excel aktarımından farklı (kayıt, seçili "
-                    "şartname, firma adı ya da standart verisi değişmiş olabilir). Onayda kilitlenen, "
-                    "müşteriye giden son Excel aktarımıdır; sonraki değişiklikler kilitli revizyona "
-                    "girmez.\n\n"
-                    "Değişiklikler müşteriye gittiyse önce kaydı açıp yeniden Excel'e aktarın.\n\n"
-                    "Yine de son aktarım kilitlenerek onaylansın mı?"))):
+                                       self.db.sartname_sozlugu(), self.db.musteri_sozlugu(),
+                                       self.db.firma().ekstruzyon)
+                and not self._mesaj("soru", _("Müşteri onayı"), _(R.AKTARIM_FARKI))):
             return
         tarih = self.girdi(_("Müşteri onayı"), _("Onay tarihi (GG.AA.YYYY):"),
                            date.today().strftime("%d.%m.%Y"))
@@ -402,7 +428,8 @@ class ITPSekme(QStackedWidget):
         k = self.db.kullanici
         self._yaz(_("Onaylanamadı"), lambda: self.db.update_itp(
             j, R.onayla(self.db.get_itp()[j], tarih, not_, k.ad if k else "sistem",
-                     self.db.firma().ad, self.db.sartname_sozlugu(), self.db.musteri_sozlugu()),
+                     self.db.firma().ad, self.db.sartname_sozlugu(), self.db.musteri_sozlugu(),
+                     self.db.firma().ekstruzyon),
             anahtar=anahtar))
 
     def yeni_rev(self, i):
@@ -411,7 +438,7 @@ class ITPSekme(QStackedWidget):
             return
         anahtar = self.db.anahtar("itp", i)
         rev = None
-        if not v["rev"].strip().isdigit():
+        if R.rev_sorulur(v):
             rev = self.girdi(_("Yeni rev"), _("Rev '{d}' sayısal değil; yeni rev:").format(d=v['rev']), "")
             if rev is None:
                 return
@@ -423,7 +450,8 @@ class ITPSekme(QStackedWidget):
             kayitlar = self.db.get_itp()
             eski, yeni = R.yeni_rev(kayitlar, kayitlar[j], rev, firma=self.db.firma().ad,
                                     sartname_kayitlari=self.db.sartname_sozlugu(),
-                                    musteriler=self.db.musteri_sozlugu())
+                                    musteriler=self.db.musteri_sozlugu(),
+                                    ekstruzyon=self.db.firma().ekstruzyon)
             # kilitleme + yeni taslak tek işlemde; sürüm açılıştaki (arada değiştiyse çakışma)
             sonuc["kid"] = self.db.itp_yeni_rev(j, eski, yeni, anahtar=anahtar)
         if self._yaz(_("Yeni rev açılamadı"), yaz):

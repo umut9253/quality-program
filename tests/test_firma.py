@@ -109,3 +109,44 @@ def test_sema5_dosyasi_yukseltilir(klasor):
     assert db._c.execute("PRAGMA user_version").fetchone()[0] == database.SEMA_SURUMU
     assert db.firma() == firma.Firma("", None)
     assert len(list((klasor / "yedek").glob("kalite_SEMA5_YEDEK_*.db"))) == 1
+
+
+def test_ekstruzyon_yontemi_yoneticide_kaydedilir(klasor):
+    """V-P7-6 (kod partisi G): firma üretim yöntemi ayarda; değişiklik kaydında (yalnız Yönetici:
+    test_yalniz_yonetici_yazar aynı yoldan)."""
+    db = oturumlu(KM.YONETICI)
+    assert db.firma().ekstruzyon == "sarma"
+    db.firma_kaydet("A", None, beklenen=db.firma(), ekstruzyon="hortum")
+    assert db.firma() == firma.Firma("A", None, "hortum")
+    db.firma_kaydet("B", None, beklenen=db.firma())          # verilmezse korunur
+    assert db.firma().ekstruzyon == "hortum"
+    sonra = [json.loads(s) for (s,) in db._c.execute(
+        "SELECT sonra FROM degisiklikler WHERE bolum = 'ayarlar' ORDER BY id")]
+    assert sonra[0]["uretim_yontemleri"] == {"ekstruzyon": "hortum"}
+    assert "uretim_yontemleri" not in sonra[1]
+
+
+def _bozuk_yontem(db):
+    with db._c:
+        db._c.execute("INSERT OR REPLACE INTO ayarlar VALUES ('uretim_yontemleri', 'bozuk')")
+
+
+def test_bozuk_uretim_yontemi_okuma_hata_yazma_duzeltir(klasor):
+    """Bozuk `uretim_yontemleri`: db.firma() anlamli hata verir (belge uretilmez), ama
+    firma_ayar.yaz gecerli yontemle kaydi duzeltir (yeniden kaydetme yolu)."""
+    db = oturumlu(KM.YONETICI)
+    _bozuk_yontem(db)
+    with pytest.raises(ValueError, match="Firma Bilgileri"):
+        db.firma()
+    f, uyari = firma.oku_gevsek(db._c)
+    assert f == firma.Firma("", None) and "Firma Bilgileri" in uyari
+    db.firma_kaydet("ÖRNEK FİRMA", None, beklenen=f, ekstruzyon="sarma")
+    assert db.firma() == firma.Firma("ÖRNEK FİRMA", None, "sarma")
+    assert firma.oku_gevsek(db._c)[1] is None
+
+
+def test_bozuk_uretim_yontemi_hortumla_duzeltilir(klasor):
+    db = oturumlu(KM.YONETICI)
+    _bozuk_yontem(db)
+    db.firma_kaydet("A", None, beklenen=firma.oku_gevsek(db._c)[0], ekstruzyon="hortum")
+    assert db.firma().ekstruzyon == "hortum"

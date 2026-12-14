@@ -6,8 +6,8 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest  # noqa: E402
-from PyQt6.QtCore import QSettings  # noqa: E402
-from PyQt6.QtWidgets import QApplication, QGraphicsEffect, QLineEdit, QWidget  # noqa: E402
+from PySide6.QtCore import QSettings  # noqa: E402
+from PySide6.QtWidgets import QApplication, QGraphicsEffect, QLineEdit, QWidget  # noqa: E402
 
 from app import database  # noqa: E402
 
@@ -60,7 +60,7 @@ def test_arama_gecikmeli(pencere, app):
 
 
 def test_grafik_efekti_ve_saydam_pencere_yok(pencere):
-    from PyQt6.QtCore import Qt
+    from PySide6.QtCore import Qt
     assert not pencere.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
     efektli = [w.objectName() or type(w).__name__ for w in pencere.findChildren(QWidget)
                if isinstance(w.graphicsEffect(), QGraphicsEffect)]

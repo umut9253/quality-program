@@ -2,12 +2,12 @@
 # © 2026 Umut Can Hocaoğlu. Tüm hakları saklıdır / All rights reserved.
 """Dokuman → Excel (Plan 3).
 
-ITP formatı KURUM_C-ITP düzenini izler (Word sırası, 2026-11-03): "Document
+ITP formatı firma ITP örneği düzenini izler (Word sırası, 2026-11-03): "Document
 Information" kapak sayfası (başlık alanları) + "General Information" sayfası (kalem listesi,
 şartname listesi, lejant; başlığı her basılı sayfada) + "ITP" sayfası (başlık, sütun
-başlıkları, bölüm/aktivite satırları, lejant, imza). KP formatı KURUM_AŞ-KP düzenini izler: tek
+başlıkları, bölüm/aktivite satırları, lejant, imza). KP formatı örnek kalite planı düzenini izler: tek
 "Kalite Planı" sayfası (üst blok, sütun başlıkları, bölüm 2 = Şartname listesi). Metinler yalnızca Dokuman'dan gelir; burada
-yalnızca sabit düzen etiketleri vardır (ITP şablonu İngilizce, KP Türkçe). PyQt6 import edilmez.
+yalnızca sabit düzen etiketleri vardır (ITP şablonu İngilizce, KP Türkçe). PySide6 import edilmez.
 
 Firma kimliği (2026-11-02): firma adı belgedendir (Dokuman.firma; eski görüntüde yoksa ayardaki
 ad); logo belgeye gömülmez, aktarım anındaki ayardan basılır (ITP A1:B1, KP A1:B3). Logo yoksa
@@ -103,8 +103,15 @@ def excel_icin(d):
 def excel_yaz(dokuman, yol, firma):
     """firma: ayardaki app.firma.Firma (logo; eski görüntülerde ad). Uygulanmaz satırlar
     excel_icin ile çıkarılır (Plan 5c-1)."""
-    dokuman = excel_icin(dokuman)
     yol = Path(yol)
+    kitap(dokuman, firma).save(yol)
+    return yol
+
+
+def kitap(dokuman, firma):
+    """Bellekteki çalışma kitabı (excel_yaz bunu kaydeder; tablet sayfa önizlemesi bunu okur, kod
+    partisi I: önizleme = çıktı)."""
+    dokuman = excel_icin(dokuman)
     firma_adi = ad_dogrula(dokuman.firma or firma.ad)
     wb = Workbook()
     if (dokuman.format, dokuman.dil) == ("ITP", "en"):
@@ -115,8 +122,7 @@ def excel_yaz(dokuman, yol, firma):
         _kp_sayfasi(wb.active, dokuman, firma_adi, firma.logo)
     else:
         raise ValueError(_("desteklenmeyen format/dil: {format}/{dil}").format(format=dokuman.format, dil=dokuman.dil))
-    wb.save(yol)
-    return yol
+    return wb
 
 
 # --- yardımcılar ---------------------------------------------------------------------
@@ -334,16 +340,18 @@ def _aktivite_satiri(ws, r, s):
         _yaz(ws, r, c, deger, **st)
         for x in range(r + 1, son + 1):
             _yaz(ws, x, c, None, **st)
-    for c, deger in zip(ITP_DENETIM, (s.denetim.firma, s.denetim.ucuncu_taraf,
-                                      s.denetim.musteri)):
+    denetimler = (s.denetim.firma, s.denetim.ucuncu_taraf, s.denetim.musteri)
+    for c, deger in zip(ITP_DENETIM, denetimler):
         _yaz(ws, r, c, deger, kalin=True, yatay="center")
         for x in range(r + 1, son + 1):
             _yaz(ws, x, c, None, kalin=True, yatay="center")
     for i, iz in enumerate(izg):
         _izgara_satiri(ws, r + i, ITP_KABUL, iz)
         ws.row_dimensions[r + i].height = _izgara_yuksekligi(iz, ITP_KABUL, ITP_GENISLIK)
-    _ek_yukseklik(ws, r, son, _yukseklik(
-        [(m, get_column_letter(c)) for c, m in tek], ITP_GENISLIK))
+    _ek_yukseklik(ws, r, son, max(
+        _yukseklik([(m, get_column_letter(c)) for c, m in tek], ITP_GENISLIK),
+        _yukseklik([(m, get_column_letter(c)) for c, m in zip(ITP_DENETIM, denetimler)],
+                   ITP_GENISLIK, kalin=True)))
     return len(izg)
 
 
@@ -400,11 +408,13 @@ def _genel_bilgi_sayfasi(ws, d):
     r = _tablo_basligi(ws, r, ("Item No", "Diameter (mm)", "Thickness (mm)", "Steel Grade",
                                "Length (m)", "Quantity (m)", "Coating / Lining"))
     for k, s in zip(d.kalemler, d.sonuclar):
-        # KURUM_C ITP biçimi "PE(<t>mm)/BARE": büyük harf, kalınlık = ISO 21809-1 min toplam
+        # Firma ITP örneği biçimi "PE(<t>mm)/BARE": büyük harf, kalınlık = ISO 21809-1 min toplam
         dis = KAPLAMA_EN.get(k.dis_kaplama, k.dis_kaplama).upper()
         if k.kaplama_sinifi:
-            mm = KAPL.toplam_kalinlik(k, s.pm)[0]
+            mm = KAPL.uygulanan_kalinlik(k, s)[0]     # şartname değeri varsa o (5c-4d)
             dis += f"({_sayi(mm)}mm)"
+        elif (katlar := KAPL.epoksi_katlari(k)):     # Plan 7 G10: FBE kat toplamı "FBE(350µm)"
+            dis += f"({_sayi(sum(katlar))}µm)"
         ic = KAPLAMA_EN.get(k.ic_kaplama, k.ic_kaplama).upper()
         for c, deger in enumerate((str(k.no), _sayi(k.D), _sayi(k.t), f"{k.grade} {k.psl}",
                                    _sayi(k.boy_m), _binlik(k.miktar_m), f"{dis}/{ic}"), 1):
@@ -465,19 +475,22 @@ def _kp_aktivite(s):
 def _kp_hucreler(s, son):
     """Kabul dışı (ilk sütun, son sütun, metin) hücreleri: A:B aktivite, C karakteristik,
     sorumlu, frekans, [3'RD PARTY], son sütun referans (spec F3, F5)."""
+    ek = son - KP_FREKANS - 1        # REFERANS'tan önceki ek sütun: 0, 1 (3rd party), 2 (+ müşteri)
     return ([(1, 2, _kp_aktivite(s)), (3, 3, s.karakteristik),
              (KP_SORUMLU, KP_SORUMLU, s.sorumlu), (KP_FREKANS, KP_FREKANS, s.frekans)]
-            + ([(KP_FREKANS + 1, KP_FREKANS + 1, s.denetim.ucuncu_taraf)]
-               if son == KP_FREKANS + 2 else [])
+            + ([(KP_FREKANS + 1, KP_FREKANS + 1, s.denetim.ucuncu_taraf)] if ek >= 1 else [])
+            + ([(KP_FREKANS + 2, KP_FREKANS + 2, s.denetim.musteri)] if ek == 2 else [])
             + [(son, son, s.spec)])
 
 
-def _kp_son(ucuncu):
-    return KP_FREKANS + (2 if ucuncu else 1)
+def _kp_son(ucuncu, musteri=False):
+    """musteri (V-3P-6: sipariş başına eklenen iki sütun) 3rd party + müşteri denetimi sütunlarını
+    birlikte açar; ucuncu (F5): bir satırda bile 3rd party değeri varsa yalnız 3'RD PARTY."""
+    return KP_FREKANS + 1 + (2 if musteri else 1 if ucuncu else 0)
 
 
 def _kp_genislik(son):
-    ek = (11, 18) if son == KP_FREKANS + 2 else (18,)
+    ek = {KP_FREKANS + 1: (18,), KP_FREKANS + 2: (11, 18), KP_FREKANS + 3: (11, 13, 18)}[son]
     return dict(KP_GENISLIK, **{get_column_letter(KP_FREKANS + i): g
                                 for i, g in enumerate(ek, 1)})
 
@@ -492,7 +505,9 @@ def _kp_sayfasi(ws, d, firma_adi, logo):
                          "basılır; şablonda bölüm 2 olmamalı"))
     ws.title = "Kalite Planı"
     # F5: bir satırda bile 3rd party değeri varsa REFERANS'tan önce 3'RD PARTY sütunu
-    son = _kp_son(any(s.denetim.ucuncu_taraf for b in d.bolumler for s in b.satirlar))
+    # V-3P-6: sipariş başına tek tıkla eklenirse 3rd party + müşteri denetimi sütunları (değer girilmese de)
+    son = _kp_son(any(s.denetim.ucuncu_taraf for b in d.bolumler for s in b.satirlar),
+                  d.kp_denetim_sutunlari)
     genislik = _kp_genislik(son)
     for h, g in genislik.items():
         ws.column_dimensions[h].width = g
@@ -541,7 +556,9 @@ def _kp_sayfasi(ws, d, firma_adi, logo):
                            (KP_SORUMLU, KP_SORUMLU, "SÜREÇ SORUMLUSU"),
                            (KP_FREKANS, KP_FREKANS, "TEST FREKANSI")]
                           + ([(KP_FREKANS + 1, KP_FREKANS + 1, "3'RD PARTY")]
-                             if son == KP_FREKANS + 2 else [])
+                             if son >= KP_FREKANS + 2 else [])
+                          + ([(KP_FREKANS + 2, KP_FREKANS + 2, "MÜŞTERİ DENETİMİ")]
+                             if son == KP_FREKANS + 3 else [])
                           + [(son, son, "REFERANS")]):
         _yaz(ws, 8, c1, metin, **bas)
         _birlestir(ws, 8, c1, 8, c2, **bas)

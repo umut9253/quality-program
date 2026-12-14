@@ -4,7 +4,8 @@
 
 Kaynak dil Türkçe: kodda metinler `_("Kaydet")` ile sarılır; etkin dil İngilizceyse katalogdan
 (`app/dil_en.py`) karşılığı döner. Süreç geneli tek dil: masaüstü kullanıcının dilini `ayarla` ile
-etkinleştirir; tablet sunucusu ayarlamaz, Türkçe kalır. Qt'siz (database, kimlik, itp kuralları
+etkinleştirir. Tablet sunucusu süreç dilini değiştirmez: her istek `istek_dili` ile kendi
+kullanıcısının dilinde çalışır (contextvars; spec 2026-11-25). Qt'siz (database, kimlik, itp kuralları
 da kullanır).
 
 - `N_("…")`: modül yüklenirken değerlendirilen sabitleri işaretler (çevirmez); kullanıldığı yerde
@@ -12,11 +13,16 @@ da kullanır).
 - `deger("Aktif")`: veritabanında Türkçe duran seçmeli değerin gösterimi (D3); kayda Türkçe yazılır.
 Katalogda karşılığı olmayan metin Türkçe kalır; `tests/test_dil_katalog.py` bunu yakalar.
 """
+import contextlib
+import contextvars
+
 from .dil_en import EN
 
 DILLER = ("tr", "en")
 DIL_ADI = {"tr": "Türkçe", "en": "English"}
 _etkin = "tr"
+# İstek (iş parçacığı) başına dil; None = süreç dili (_etkin). Her iş parçacığı boş bağlamla başlar.
+_istek = contextvars.ContextVar("istek_dili", default=None)
 
 
 def ayarla(dil):
@@ -27,11 +33,23 @@ def ayarla(dil):
 
 
 def etkin():
-    return _etkin
+    return _istek.get() or _etkin
+
+
+@contextlib.contextmanager
+def istek_dili(dil):
+    """Bu bağlamda (tablet isteği) dil `dil`; süreç dilini ve öbür iş parçacıklarını etkilemez."""
+    if dil not in DILLER:
+        raise ValueError(f"Bilinmeyen dil: {dil!r} {DILLER}")
+    jeton = _istek.set(dil)
+    try:
+        yield
+    finally:
+        _istek.reset(jeton)
 
 
 def _(metin):
-    return EN.get(metin, metin) if _etkin == "en" else metin
+    return EN.get(metin, metin) if etkin() == "en" else metin
 
 
 def deger(metin):

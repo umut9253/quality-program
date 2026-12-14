@@ -7,9 +7,9 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest  # noqa: E402
-from PyQt6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from app import database, kimlik as K  # noqa: E402
+from app import database, kimlik as K, musteri as M  # noqa: E402
 from app.itp import sartname as S  # noqa: E402
 from app.sartname_sekme import SartnameSekme  # noqa: E402
 
@@ -88,14 +88,20 @@ def sec(s, kurum, ad=None):
     raise AssertionError(f"{kurum} / {ad} listede yok")
 
 
+def kart(db, ad="KURUM_AŞ BORU A.Ş."):
+    return db.add_musteri(M.kayit_kur(ad))
+
+
 def test_liste_siralama_ve_sutunlar(app, db):
-    ekle(db, "KURUM_C", "KURUM_C Genel")
-    ekle(db, "KURUM_AŞ", "KURUM_AŞ Şartnamesi", tur="ozel", no="TS-1")
+    # 2026-12-07: yedinci sütun müşteri (V-5c4c-10); müşterisiz kayıt ⚠ ile
+    ekle(db, "ZKURUM", "ZKURUM Genel")
+    ekle(db, "KURUM_AŞ", "KURUM_AŞ Şartnamesi", tur="ozel", no="TS-1", musteri_id=kart(db))
     ekle(db, "KURUM_B", "KURUM_B Genel Şartname")
     s, _ = sekme(db)
-    assert satirlar(s) == [("KURUM_AŞ", "KURUM_AŞ Şartnamesi", "Özel teknik", "TS-1", "0", "Taslak"),
-                           ("KURUM_B", "KURUM_B Genel Şartname", "Genel", "", "0", "Taslak"),
-                           ("KURUM_C", "KURUM_C Genel", "Genel", "", "0", "Taslak")]
+    assert satirlar(s) == [("KURUM_AŞ", "KURUM_AŞ Şartnamesi", "Özel teknik", "TS-1", "0", "Taslak",
+                            "KURUM_AŞ BORU A.Ş."),
+                           ("KURUM_B", "KURUM_B Genel Şartname", "Genel", "", "0", "Taslak", "⚠ Müşteri yok"),
+                           ("ZKURUM", "ZKURUM Genel", "Genel", "", "0", "Taslak", "⚠ Müşteri yok")]
 
 
 def test_revizyonlar_buyukten_kucuge(app, db):
@@ -109,7 +115,7 @@ def test_revizyonlar_buyukten_kucuge(app, db):
 
 def test_arama_turkce_harf_katlamali(app, db):
     ekle(db)
-    ekle(db, "KURUM_C", "KURUM_C Genel")
+    ekle(db, "ZKURUM", "ZKURUM Genel")
     s, _ = sekme(db)
     s.arama.setText("kurum_b")
     assert [s.tablo.isRowHidden(r) for r in range(2)] == [False, True]
@@ -152,17 +158,61 @@ def test_duzenleyici_kilitli_kaydin_silinmesini_gormez(app, db):
 
 
 def test_yeni_kaydet_listede_gorunur(app, db):
+    k = kart(db)
     s, _ = sekme(db)
     s.yeni()
     assert s.currentWidget() is s.editor
     s.editor.alanlar["kurum"].setText("KURUM_B")
     s.editor.alanlar["ad"].setText("KURUM_B Genel Şartname")
+    s.editor.cmb_musteri.setCurrentIndex(s.editor.cmb_musteri.findData(k))   # 2026-12-07: zorunlu
     assert s.editor.kaydet()
     assert len(db.get_sartname()) == 1 and db.get_sartname()[0]["kurum"] == "KURUM_B"
+    assert db.get_sartname()[0]["musteri_id"] == k
     s.editor.alanlar["no"].setText("No-5")                      # aynı kayda yazar
     assert s.editor.kaydet()
     assert len(db.get_sartname()) == 1 and db.get_sartname()[0]["no"] == "No-5"
     assert s.listeye_don() and satirlar(s)[0][:4] == ("KURUM_B", "KURUM_B Genel Şartname", "Genel", "No-5")
+
+
+def test_yeni_kayit_musterisiz_kaydedilmez(app, db):
+    kart(db)
+    s, c = sekme(db)
+    s.yeni()
+    assert s.editor.lbl_musteri_uyari.isHidden() and s.editor.btn_musteri_ata.isHidden()
+    s.editor.alanlar["kurum"].setText("KURUM_B")
+    s.editor.alanlar["ad"].setText("KURUM_B Genel Şartname")
+    assert not s.editor.kaydet() and db.get_sartname() == []
+    assert c.mesajlar[-1][0] == "hata" and "müşterisini seçin" in c.mesajlar[-1][2]
+
+
+def test_musterisiz_kayit_uyarili_kaydedilebilir_ata_ile_butun_aile_baglanir(app, db):
+    k = kart(db)
+    ekle(db)
+    s, c = sekme(db)
+    s.yeni_rev(0)                                  # aile: rev 0 kilitli + rev 1 taslak
+    ed = s.editor
+    assert not ed.lbl_musteri_uyari.isHidden() and not ed.btn_musteri_ata.isHidden()
+    ed.alanlar["not"].setText("kaydedilmemiş not")
+    ed.cmb_musteri.setCurrentIndex(ed.cmb_musteri.findData(k))
+    assert ed.musteri_ata()
+    assert c.mesajlar[-1][:2] == ("soru", "Müşteriyi ata") and "KURUM_AŞ BORU A.Ş." in c.mesajlar[-1][2]
+    assert [v["musteri_id"] for v in db.get_sartname()] == [k, k]
+    assert ed.lbl_musteri_uyari.isHidden() and ed.btn_musteri_ata.isHidden()
+    assert ed.alanlar["not"].text() == "kaydedilmemiş not" and ed.degisti
+    assert s.listeye_don() and {r[6] for r in satirlar(s)} == {"KURUM_AŞ BORU A.Ş."}
+
+
+def test_musteri_ata_soru_hayirsa_baglanmaz_musterisiz_kayit_yine_kaydedilir(app, db):
+    k = kart(db)
+    ekle(db)
+    s, c = sekme(db, Cevaplar(soru=False))
+    s.ac(0)
+    s.editor.cmb_musteri.setCurrentIndex(s.editor.cmb_musteri.findData(k))
+    assert not s.editor.musteri_ata()
+    assert db.get_sartname()[0]["musteri_id"] is None
+    s.editor.alanlar["not"].setText("not")
+    assert s.editor.kaydet()                     # kaydet müşteri atamaz: yalnız «Müşteriyi ata»
+    assert db.get_sartname()[0]["not"] == "not" and db.get_sartname()[0]["musteri_id"] is None
 
 
 def test_bos_kurum_kaydedilmez(app, db):
@@ -257,12 +307,12 @@ def test_kilitli_sil_gerekce_ister(app, db):
 
 def test_klasoru_ac(app, db, tmp_path):
     ekle(db)
-    ekle(db, "KURUM_C", "KURUM_C Genel", kaynak_klasor=str(tmp_path / "yok"))
+    ekle(db, "ZKURUM", "ZKURUM Genel", kaynak_klasor=str(tmp_path / "yok"))
     ekle(db, "KURUM_AŞ", "KURUM_AŞ Şartnamesi", kaynak_klasor=str(tmp_path))
     s, c = sekme(db)
     s.klasoru_ac(sec(s, "KURUM_B"))
     assert c.mesajlar[-1][0] == "bilgi" and c.acilan == []
-    s.klasoru_ac(sec(s, "KURUM_C"))
+    s.klasoru_ac(sec(s, "ZKURUM"))
     assert c.mesajlar[-1][0] == "hata" and "bulunamadı" in c.mesajlar[-1][2] and c.acilan == []
     s.klasoru_ac(sec(s, "KURUM_AŞ"))
     assert c.acilan == [str(tmp_path)]
@@ -466,7 +516,7 @@ def test_tema_ve_dil_degisiminde_acik_sartname_korunur(pencere):
 
 
 def test_kapanista_kaydedilmemis_sartname_sorulur(pencere):
-    from PyQt6.QtGui import QCloseEvent
+    from PySide6.QtGui import QCloseEvent
     s = acik_taslak(pencere)
     s.uc_secenek = lambda *a: "vazgec"
     olay = QCloseEvent()
@@ -485,7 +535,23 @@ def test_kilit_iptalinde_sartname_sorulmaz_kaydedilmez(pencere):
 
 def test_dis_degisiklikte_liste_yenilenir_girdiler_korunur(pencere):
     s = acik_taslak(pencere)
-    ekle(pencere.db, "KURUM_C", "KURUM_C Genel")
+    ekle(pencere.db, "ZKURUM", "ZKURUM Genel")
     pencere.db.disaridan_degisti = lambda: True   # başka bağlantı (tablet) yazmış gibi
     pencere.dis_degisiklik_kontrol()
     assert s.tablo.rowCount() == 2 and s.editor.alanlar["not"].text() == "yarım"
+
+
+# ── O-5 (2026-12-09 denetim): atamadan önceki okumalar da hata işleyicisinde ──
+@pytest.mark.parametrize("bozulan", ["kayit", "kart"])
+def test_o5_musteri_ata_kayit_ya_da_kart_baska_cihazda_silinmis(app, db, monkeypatch, bozulan):
+    k = kart(db)
+    ekle(db)
+    s, c = sekme(db)
+    s.ac(0)
+    if bozulan == "kayit":
+        monkeypatch.setattr(db, "indeks", lambda bolum, kid: None)
+    else:
+        monkeypatch.setattr(db, "musteri_sozlugu", lambda: {})
+    assert s._musteri_ata(k) is False                     # KeyError / CakismaHatasi kaçmaz
+    assert c.mesajlar[-1][:2] == ("hata", "Müşteri atanamadı") and "silinmiş" in c.mesajlar[-1][2]
+    assert not any(m[0] == "soru" for m in c.mesajlar)

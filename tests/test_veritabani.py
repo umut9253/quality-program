@@ -290,7 +290,7 @@ def test_sema1_veritabani_yedeklenip_yukseltilir(klasor):
         c.execute("PRAGMA user_version = 1")
     db = database.Database()
     assert {b: db_get(db, b) for b in database.SECTIONS} == ORNEK
-    assert db._c.execute("PRAGMA user_version").fetchone()[0] == database.SEMA_SURUMU == 8
+    assert db._c.execute("PRAGMA user_version").fetchone()[0] == database.SEMA_SURUMU == 12
     yedek = list((klasor / "yedek").glob("kalite_SEMA1_YEDEK_*.db"))
     assert len(yedek) == 1 and database.tum_veri(str(yedek[0])) == ORNEK
 
@@ -1037,7 +1037,7 @@ def musterisiz(r):
 
 def test_sema8_taze_kurulumda_musteri_tablosu_var_no_indeksi_yok(klasor):
     db = database.Database()
-    assert db._c.execute("PRAGMA user_version").fetchone()[0] == database.SEMA_SURUMU == 8
+    assert db._c.execute("PRAGMA user_version").fetchone()[0] == database.SEMA_SURUMU == 12
     assert db.get_musteri() == [] and db.musteri_sozlugu() == {}
     indeksler = {r[0] for r in db._c.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
     assert "musteri_no" not in indeksler and "wps_no" in indeksler    # musteri'de no sütunu yok
@@ -1271,7 +1271,7 @@ def test_goc_sema7_dosyasi_kartlar_baglanti_kilitli_degismez_yedek_idempotent(kl
                 eski_itp("QP-4", "   "), dict(eski_itp("QP-5", "x"), baslik="bozuk")]
     sema7_yap(klasor, kayitlar)
     db = database.Database()
-    assert db._c.execute("PRAGMA user_version").fetchone()[0] == 8
+    assert db._c.execute("PRAGMA user_version").fetchone()[0] == database.SEMA_SURUMU
     assert db.musteri_goc_ozeti == {
         "musteri": 2, "baglanan": 3, "bos": 1, "okunamayan": 1,
         # V-M-10: her eski ad -> bağlandığı kart (aynı karta birden çok eski ad bağlanabilir)
@@ -1311,7 +1311,7 @@ def test_goc_itpsiz_dosyada_kart_ve_ozet_yok(klasor):
     sema7_yap(klasor, [])
     db = database.Database()
     assert db.get_musteri() == [] and db.musteri_goc_ozeti is None
-    assert db._c.execute("PRAGMA user_version").fetchone()[0] == 8
+    assert db._c.execute("PRAGMA user_version").fetchone()[0] == database.SEMA_SURUMU
 
 
 def test_goc_hata_verirse_tamami_geri_alinir_sonra_yeniden_denenebilir(klasor, monkeypatch):

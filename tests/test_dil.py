@@ -9,7 +9,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import sqlite3  # noqa: E402
 
 import pytest  # noqa: E402
-from PyQt6.QtCore import QSettings  # noqa: E402
+from PySide6.QtCore import QSettings  # noqa: E402
 
 from app import database, dil, kimlik as K  # noqa: E402
 from app.dil import N_, _  # noqa: E402
@@ -63,7 +63,7 @@ def test_sema6_dosyasi_yukseltilir(klasor):
         c.execute("ALTER TABLE kullanicilar DROP COLUMN dil")
         c.execute("PRAGMA user_version = 6")
     db = database.Database()
-    assert db._c.execute("PRAGMA user_version").fetchone()[0] == database.SEMA_SURUMU == 8
+    assert db._c.execute("PRAGMA user_version").fetchone()[0] == database.SEMA_SURUMU == 12
     k = K.giris(db._c, "ali", SIFRE)
     assert K.dil_oku(db._c, k.id) == "tr"
     assert len(list((klasor / "yedek").glob("kalite_SEMA6_YEDEK_*.db"))) == 1
