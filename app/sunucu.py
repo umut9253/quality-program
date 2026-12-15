@@ -708,7 +708,7 @@ def _itp_secenekler(kartlar, sartnameler):
     from . import musteri as musteri_kural
     from .itp import kaplama as KAPL
     from .itp.dokuman import (AMACLAR, DIS_KAPLAMALAR, EPOKSI_KAPLAMALAR, IC_KAPLAMALAR,
-                              KAPLAMA_SINIFLARI, PSL_DEGERLERI)
+                              KAPLAMA_SINIFLARI, PSL_DEGERLERI, URETIM_ETIKETI, URETIM_STANDARTLARI)
     from .itp.olustur import SABLON_GORUNEN, SABLONLAR, sablon_modulu
     from .itp.sartname import musteri_suz
     from .itp.siparis_secim import secim_satirlari
@@ -719,6 +719,7 @@ def _itp_secenekler(kartlar, sartnameler):
     return {
         "sablonlar": [{"id": s, "ad": _(SABLON_GORUNEN[s]), "format": sablon_modulu(s).FORMAT,
                        "dil": sablon_modulu(s).DIL} for s in SABLONLAR],
+        "uretim_standartlari": [[u, _(URETIM_ETIKETI[u])] for u in URETIM_STANDARTLARI],
         "psl": sec(PSL_DEGERLERI),
         "kaliteler": {p: [m["grade"] for m in MALZEME if m["psl"] == p] for p in PSL_DEGERLERI},
         "amaclar": sec(AMACLAR), "dis_kaplamalar": sec(DIS_KAPLAMALAR),

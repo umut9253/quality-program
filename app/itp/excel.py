@@ -286,6 +286,7 @@ def _itp_sayfasi(ws, d, firma_adi, logo):
         firma_adi, ITP_GENISLIK[get_column_letter(ITP_DENETIM[0])]) * 13.5)
 
     r = 5
+    ws.itp_araliklari = []             # aktivite satırlarının (ilk, son) Excel satırı (tablet önizleme hedefi)
     for bolum in d.bolumler:
         st = dict(kalin=True, boyut=11, renk=BOLUM_YAZI, dolgu=BOLUM)
         _yaz(ws, r, 1, bolum.no, yatay="center", **st)
@@ -300,6 +301,7 @@ def _itp_sayfasi(ws, d, firma_adi, logo):
                 grup = []
             n = _aktivite_satiri(ws, r, s)
             grup.append((r, r + n - 1, s))
+            ws.itp_araliklari.append((r, r + n - 1))
             r += n
         if grup:
             _grubu_birlestir(ws, grup)
@@ -565,6 +567,7 @@ def _kp_sayfasi(ws, d, firma_adi, logo):
     ws.row_dimensions[8].height = 30          # "SÜREÇ SORUMLUSU" iki satır
 
     r = 9
+    ws.itp_araliklari = []             # aktivite satırlarının (ilk, son) Excel satırı (tablet önizleme hedefi)
     for i, bolum in enumerate(d.bolumler):
         if i == 1:
             r = _kp_sartname_bolumu(ws, r, d, son, genislik)
@@ -579,6 +582,7 @@ def _kp_sayfasi(ws, d, firma_adi, logo):
                 grup = []
             n = _kp_satiri(ws, r, s, son, genislik)
             grup.append((r, r + n - 1, s))
+            ws.itp_araliklari.append((r, r + n - 1))
             r += n
         if grup:
             _kp_grubu_birlestir(ws, grup, son)

@@ -42,7 +42,8 @@ from .itp.hesap import pm as boru_pm
 from .itp.karar import (basinc_iki_ondalik, mandrel_anahtari, mandrel_karari_yaz,
                         mandrel_kararlari)
 from .itp.dokuman import (AMACLAR, DIS_KAPLAMALAR, EPOKSI_KAPLAMALAR, IC_KAPLAMALAR,
-                          PSL_DEGERLERI, Baslik, ElleGirilecek, Kalem, KalemTablosu, Metin)
+                          PSL_DEGERLERI, Baslik, ElleGirilecek, Kalem, KalemTablosu, Metin,
+                          URETIM_ETIKETI, URETIM_STANDARTLARI)
 from .itp.excel import excel_yaz
 from .itp_arka import baslat as _excel_baslat, isleri_bekle as excel_isleri_bekle
 from .itp.olustur import SABLON_GORUNEN, SABLONLAR, NumaraOnekiHatasi, olustur
@@ -489,6 +490,13 @@ class ITPPage(QWidget):
         L.addLayout(grid)
 
         tb = QHBoxLayout()
+        # 2026-12-15: üretim standardı (şimdilik tek veri, kayda yazılmaz: dokuman.URETIM_STANDARTLARI)
+        # araç çubuğu dar ekranda taşıyordu: üst satıra, Kaydet'in soluna
+        self.cmb_uretim = QComboBox()
+        for u in URETIM_STANDARTLARI:
+            self.cmb_uretim.addItem(_(URETIM_ETIKETI[u]), u)
+        ust.insertWidget(ust.indexOf(self.btn_kaydet), QLabel(_("Üretim standardı:")))
+        ust.insertWidget(ust.indexOf(self.btn_kaydet), self.cmb_uretim)
         tb.addWidget(QLabel(_("Şablon:")))
         self.cmb_sablon = QComboBox()
         for ad, kod in SABLON_SECENEKLERI:
@@ -895,6 +903,7 @@ class ITPPage(QWidget):
         if musterili:
             self.alanlar["musteri"].setReadOnly(True)    # yalnız «Seç…» ile değişir (id + ad birlikte)
         self.cmb_sablon.setEnabled(yaz)
+        self.cmb_uretim.setEnabled(yaz)
         self.table.setEditTriggers(QTableWidget.EditTrigger.AllEditTriggers if yaz
                                    else QTableWidget.EditTrigger.NoEditTriggers)
         if not yaz:

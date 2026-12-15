@@ -180,7 +180,7 @@ _STATUS = {
             "guncelleme": (N_("❗  Güncelleme Var"),    "#5c1d1d", "#fca5a5"),
             "kontrol":    (N_("•  Kontrol Edilmedi"),  "#1c2336", "#9aa6c0"),
             "hata":       (N_("✕  Kontrol Hatası"),    "#3b0f0f", "#fca5a5"),
-            "manuel":     (N_("❗  Manuel Kontrol"),    "#5a3d12", "#fcd34d"),
+            "manuel":     (N_("❗  Manuel Kontrol"),    "#5a2a0c", "#fdba74"),   # turuncu (2026-12-15)
         },
         "cert": {
             "gecerli": (N_("✓  Geçerli"),          "#0f3d2e", "#7ee2b8"),
@@ -205,7 +205,7 @@ _STATUS = {
             "guncelleme": (N_("❗  Güncelleme Var"),    "#fee2e2", "#b91c1c"),
             "kontrol":    (N_("•  Kontrol Edilmedi"),  "#e2e8f0", "#475569"),
             "hata":       (N_("✕  Kontrol Hatası"),    "#fee2e2", "#b91c1c"),
-            "manuel":     (N_("❗  Manuel Kontrol"),    "#fef3c7", "#b45309"),
+            "manuel":     (N_("❗  Manuel Kontrol"),    "#ffedd5", "#c2410c"),   # turuncu (2026-12-15)
         },
         "cert": {
             "gecerli": (N_("✓  Geçerli"),          "#d1fae5", "#047857"),

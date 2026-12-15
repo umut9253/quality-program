@@ -29,6 +29,10 @@ DIN_30670 = "DIN 30670-1"
 DIS_KAPLAMA_STANDARTLARI = {"3LPE": (ISO_21809_1, DIN_30670), "3LPP": (ISO_21809_1,),
                             "FBE": (ISO_21809_2,)}
 DIN_SINIFLARI = ("N", "S")
+# 2026-12-15: formdaki «Üretim standardı» seçimi. Şimdilik tek veri (app/itp/veri/api5l_47.py); seçim
+# kayda yazılmaz. Yeni üretim standardı verisi gelince buraya eklenir, kayıt alanı + göç o zaman.
+URETIM_STANDARTLARI = ("API 5L",)
+URETIM_ETIKETI = {"API 5L": "API 5L (47. baskı)"}   # ekranda _() ile
 EPOKSI_KAPLAMALAR = ("FBE",)                          # AG-1: µm + kat kat (V-P7-11)
 KAT_SAYISI_MAKS = 5                                   # arayüz sınırı, standart değeri değil (V-P7-13)
 KAT_KALINLIGI_MAKS_UM = 2000                          # arayüz sınırı (V-P7-13)

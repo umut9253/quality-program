@@ -728,3 +728,37 @@ def test_sinifsiz_dugme_tema_zemini_alir():
     assert 'el("button", null' in JS
     m = re.search(r"button:not\(\[class\]\)\s*\{([^}]*)\}", _CSS)
     assert m and "background: var(--yuzey2)" in m.group(1) and "border:" in m.group(1)
+
+
+
+def test_sayfa_onizlemesinde_satira_dokununca_duzeltme_acilir():
+    """2026-12-15: düzenleyicide sayfa önizlemesinin aktivite satırına dokunmak o satırın «Hücreyi
+    düzelt» formunu açar (sayfa.hedefler [ilk, son, bölüm, satır]); hedef dışı satır ve detay ekranı
+    (dokun verilmez) tıklanmaz."""
+    kod = r"""
+    function Oge(e) { this.tagName = e; this.children = []; this.style = {}; this.className = ""; this.onclick = null; }
+    Oge.prototype.appendChild = function (c) { this.children.push(c); return c; };
+    Oge.prototype.replaceChildren = function () { this.children = []; };
+    var document = { createElement: function (e) { return new Oge(e); } };
+    var ITP_LOGO_URL = /^$/;
+    """ + _islev("el") + _islev("itpSayfaCiz") + r"""
+    var sayfa = { genislikler: [10, 10], logo: null, hedefler: [[2, 3, 0, 1], [4, 4, 1, 0]],
+      satirlar: [[{c: 1, m: "baslik"}], [{c: 1, m: "a"}], [{c: 1, m: "b"}], [{c: 1, m: "c"}], [{c: 1, m: "lejant"}]] };
+    var cagri = [];
+    var trs = itpSayfaCiz(sayfa, function (bi, si) { cagri.push([bi, si]); }).children[0].children[1].children;
+    trs.forEach(function (tr) { if (tr.onclick) tr.onclick(); });
+    var detay = itpSayfaCiz(sayfa).children[0].children[1].children;
+    console.log(JSON.stringify({ cagri: cagri, sinif: trs.map(function (x) { return x.className; }),
+      detay: detay.filter(function (x) { return x.onclick; }).length }));
+    """
+    r = _node(kod)
+    assert r["cagri"] == [[0, 1], [0, 1], [1, 0]]
+    assert r["sinif"] == ["", "itp-hedef", "itp-hedef", "itp-hedef", ""]
+    assert r["detay"] == 0
+
+
+def test_duzenleyici_sayfa_dokunusunu_kart_duzeltmesine_baglar():
+    olustur = _islev("itpEditor")
+    assert "var duzeltAc = itpOnizleme(" in olustur
+    assert "itpSayfalar(sayfa, r, function (bi, si) { var f = duzeltAc[bi + \",\" + si]; if (f) f(); });" in olustur
+    assert "return ac;" in _islev("itpOnizleme") and "kart.duzeltAc" in _islev("itpSatir")

@@ -15,7 +15,7 @@ var BOLUM_ADI = { ana: N_("Ana Sayfa"), wps: "WPS", pqr: "PQR", std: N_("Standar
 var SEKME_BOLUM = { 1: "wps", 2: "pqr", 3: "std", 4: "cert" };   // ozet.SEKME ile aynı indeksler
 var SEVIYE_ADI = { kritik: N_("Kritik"), uyari: N_("Uyarı"), bilgi: N_("Bilgi") };
 var STD_DURUM = { guncel: [N_("Güncel"), "iyi"], guncelleme: [N_("Güncelleme Var"), "dikkatli"],
-  manuel: [N_("Manuel Kontrol"), "dikkatli"], hata: [N_("Kontrol Hatası"), "kotu"], kontrol: [N_("Kontrol Edilmedi"), ""] };
+  manuel: [N_("Manuel Kontrol"), "turuncu"], hata: [N_("Kontrol Hatası"), "kotu"], kontrol: [N_("Kontrol Edilmedi"), ""] };
 // anahtarlar kayıttaki (Türkçe) değerlerdir: karşılaştırma ve renk için, ekranda t() ile çevrilir
 var WPS_DURUM = { "Aktif": "iyi", "Revizyon Bekliyor": "dikkatli", "İptal": "kotu" };
 var PQR_TEST = { "Geçti": "iyi", "Beklemede": "dikkatli", "Başarısız": "kotu" };
@@ -903,7 +903,8 @@ function itpSatir(s, duzelt) {
   if (duzelt && s.duzeltme) {   // V-ON-13: yalnız düzenleyicinin önizlemesinde, uygulanır satırda
     var kutu = el("div");
     var b = el("button", null, t("Hücreyi düzelt")); b.type = "button";
-    b.onclick = function () { duzelt(kutu, s); };
+    kart.duzeltAc = function () { duzelt(kutu, s); };   // sayfa önizlemesinde satıra dokununca da (2026-12-15)
+    b.onclick = kart.duzeltAc;
     var c = el("div", "islem-cubugu"); c.appendChild(b);
     kart.appendChild(c); kart.appendChild(kutu);
   }
@@ -965,14 +966,16 @@ function itpDuzeltFormu(kutu, s, o, gonder) {
   if (k.scrollIntoView) k.scrollIntoView({ block: "nearest" });
 }
 
+// döner: { "bölüm,satır": «Hücreyi düzelt» formunu açan işlev } (sayfa önizlemesi satır dokunuşu için)
 function itpOnizleme(g, d, duzelt) {
+  var ac = {};
   g.appendChild(el("h3", "itp-bolum", t("Önizleme")));
   if (!d.onizleme) {
     var hata = el("div", "hata-kutu");
     hata.appendChild(el("h2", null, t("Önizleme oluşturulamadı")));
     hata.appendChild(el("p", null, d.onizleme_hatasi || t("Bilinmeyen neden.")));
     g.appendChild(hata);
-    return;
+    return ac;
   }
   var o = d.onizleme;
   if (o.notlar.length) {
@@ -985,9 +988,12 @@ function itpOnizleme(g, d, duzelt) {
   o.bolumler.forEach(function (b, bi) {
     g.appendChild(el("h3", "itp-bolum", b.no + ") " + b.baslik));
     b.satirlar.forEach(function (s, si) {
-      g.appendChild(itpSatir(s, duzelt && function (kutu, x) { duzelt(kutu, x, [bi, si], o); }));
+      var kart = itpSatir(s, duzelt && function (kutu, x) { duzelt(kutu, x, [bi, si], o); });
+      if (kart.duzeltAc) ac[bi + "," + si] = kart.duzeltAc;
+      g.appendChild(kart);
     });
   });
+  return ac;
 }
 
 /* ── ITP sayfa önizlemesi (kod partisi I: V-5d2-7 = V-ON-14, V-ON-10, V-ON-2) ──────────
@@ -996,7 +1002,9 @@ function itpOnizleme(g, d, duzelt) {
    Görünüm yaklaşık (satır yüksekliği, yazı boyutu, baskı ayarı yok). Veri DOM'a yalnız textContent
    ile; dolgu yalnız 6 haneli onaltılık, logo yalnız data:image URL olarak yazılır. */
 var ITP_LOGO_URL = /^data:image\/(png|jpeg|gif|bmp);base64,[A-Za-z0-9+\/=]+$/;
-function itpSayfaCiz(sayfa) {
+// dokun(bölüm, satır): verilirse aktivite satırına dokununca çağrılır (sayfa.hedefler; 2026-12-15:
+// önizlemeye dokununca «Hücreyi düzelt» açılır). Verilmezse (detay ekranı) satırlar tıklanmaz.
+function itpSayfaCiz(sayfa, dokun) {
   var sar = el("div", "itp-sayfa");
   var tablo = el("table", "itp-sayfa-tablo");
   var cg = el("colgroup"), toplam = 0;
@@ -1005,9 +1013,11 @@ function itpSayfaCiz(sayfa) {
   });
   tablo.style.width = toplam + "px";
   tablo.appendChild(cg);
-  var govde = el("tbody"), lg = sayfa.logo;
+  var govde = el("tbody"), lg = sayfa.logo, hedef = {};
+  if (dokun) (sayfa.hedefler || []).forEach(function (h) { for (var r = h[0]; r <= h[1]; r++) hedef[r] = h; });
   sayfa.satirlar.forEach(function (satir, i) {
-    var tr = el("tr");
+    var tr = el("tr"), h = hedef[i + 1];
+    if (h) { tr.className = "itp-hedef"; tr.onclick = function () { dokun(h[2], h[3]); }; }
     satir.forEach(function (h) {
       var td = el("td", null, h.m || "");
       if (h.a > 1) td.rowSpan = h.a;
@@ -1028,7 +1038,7 @@ function itpSayfaCiz(sayfa) {
   return sar;
 }
 // d.sayfalar yoksa hata kutusu (sessiz boş yok); döner: çizildi mi (değilse çağıran kart önizlemesini gösterir)
-function itpSayfalar(g, d) {
+function itpSayfalar(g, d, dokun) {
   if (!d.sayfalar) {
     var hata = el("div", "hata-kutu");
     hata.appendChild(el("h2", null, t("Sayfa önizlemesi oluşturulamadı")));
@@ -1038,7 +1048,7 @@ function itpSayfalar(g, d) {
   }
   d.sayfalar.forEach(function (s) {
     if (d.sayfalar.length > 1) g.appendChild(el("h4", "itp-sayfa-ad", s.ad));
-    g.appendChild(itpSayfaCiz(s));
+    g.appendChild(itpSayfaCiz(s, dokun));
   });
   return true;
 }
@@ -1325,6 +1335,7 @@ function itpTasi(guncel, ilk, benim) {
   return f;
 }
 
+var URETIM_VARSAYILAN = "API 5L";   // dokuman.URETIM_STANDARTLARI[0]
 function itpSecim(etiket, deger, secenekler, degisince) {   // secenekler: [[değer, etiket]]
   var k = el("label", "form-alan");
   k.appendChild(el("span", null, etiket));
@@ -1464,6 +1475,8 @@ function itpEditor(s, kid, v, tasinan) {
     ITP_BASLIK_FORM.forEach(function (a) {
       formKutu.appendChild(itpMetin(t(a[0]), f.baslik[a[1]], function (x) { f.baslik[a[1]] = x; degisti(); }));
     });
+    // ── üretim standardı (2026-12-15; şimdilik tek veri, kayda yazılmaz: dokuman.URETIM_STANDARTLARI)
+    formKutu.appendChild(itpSecim(t("Üretim standardı"), URETIM_VARSAYILAN, s.uretim_standartlari, function () {}));
     // ── şablon
     formKutu.appendChild(itpSecim(t("Şablon"), f.sablon, s.sablonlar.map(function (x) { return [x.id, x.ad]; }),
       function (x) { f.sablon = x; degisti(); }));
@@ -1696,11 +1709,13 @@ function itpEditor(s, kid, v, tasinan) {
       // soru sırasında işaretlenen kutu bu turda uygulanmadı: sıfırlanmaz, önizleme bayat kalır
       if (e.f.kararlari_temizle && tur.temizle) { e.f.kararlari_temizle = false; formCiz(); }
       e.tur = null; soruKutu.replaceChildren();
-      sayfa.replaceChildren(); itpSayfalar(sayfa, r);
       onizleme.replaceChildren();
-      itpOnizleme(onizleme, { onizleme: r.onizleme }, function (kutu, x, hedef, o) {
+      var duzeltAc = itpOnizleme(onizleme, { onizleme: r.onizleme }, function (kutu, x, hedef, o) {
         itpDuzeltFormu(kutu, x, o, function (sutun, metin, yok, m) { return duzeltIste(hedef, sutun, metin, yok, m); });
       });
+      // sayfa önizlemesinde satıra dokununca o satırın kartındaki «Hücreyi düzelt» formu açılır (uygulanmazda yok)
+      sayfa.replaceChildren();
+      itpSayfalar(sayfa, r, function (bi, si) { var f = duzeltAc[bi + "," + si]; if (f) f(); });
       e.onizlemeVar = true;   // soru sırasında form değiştiyse önizleme eski
       bayat.hidden = itpAyniForm(e.f, tur.form) && !e.f.kararlari_temizle;
       e.guncel = bayat.hidden;   // V-5d2-10: Kaydet yalnız güncel önizlemeyle

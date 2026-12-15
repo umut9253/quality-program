@@ -2,7 +2,7 @@
 :root {
   --zemin: #0b1220; --yuzey: #131c2e; --yuzey2: #1a2540; --cizgi: #26324d;
   --metin: #e6ebf5; --soluk: #94a3b8; --vurgu: #3b82f6;
-  --kritik: #ef4444; --uyari: #f59e0b; --bilgi: #64748b; --iyi: #10b981;
+  --kritik: #ef4444; --uyari: #f59e0b; --bilgi: #64748b; --iyi: #10b981; --turuncu: #f97316;
   --yaricap: 14px; --dokun: 52px;
 }
 @media (prefers-color-scheme: light) {
@@ -65,7 +65,7 @@ h2.bolum { font-size: 15px; text-transform: uppercase; letter-spacing: .06em; co
 .sayi-buyuk { font-size: 40px; font-weight: 700; line-height: 1.1; }
 .olcu { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px dashed var(--cizgi); }
 .olcu b { font-variant-numeric: tabular-nums; }
-.iyi { color: var(--iyi); } .kotu { color: var(--kritik); } .dikkatli { color: var(--uyari); }
+.iyi { color: var(--iyi); } .kotu { color: var(--kritik); } .dikkatli { color: var(--uyari); } .turuncu { color: var(--turuncu); }
 .kart-ac { margin-top: 14px; min-height: 44px; padding: 0 16px; border-radius: 10px;
   border: 1px solid var(--cizgi); background: var(--yuzey2); font-weight: 600; cursor: pointer; }
 
@@ -85,6 +85,7 @@ h2.bolum { font-size: 15px; text-transform: uppercase; letter-spacing: .06em; co
 .rozet.iyi { background: rgba(16,185,129,.16); color: var(--iyi); }
 .rozet.kotu { background: rgba(239,68,68,.16); color: var(--kritik); }
 .rozet.dikkatli { background: rgba(245,158,11,.16); color: var(--uyari); }
+.rozet.turuncu { background: rgba(249,115,22,.16); color: var(--turuncu); }   /* Manuel Kontrol (2026-12-15) */
 
 .perde { position: fixed; top: 0; right: 0; bottom: 0; left: 0; width: 100%; height: 100%; max-width: none; max-height: none;
   margin: 0; padding: 0; border: 0; background: transparent; color: inherit; overflow: hidden; }
@@ -197,6 +198,9 @@ h2.bolum { font-size: 15px; text-transform: uppercase; letter-spacing: .06em; co
 .itp-sayfa-tablo { border-collapse: collapse; table-layout: fixed; font: 11px/1.25 Calibri, Arial, sans-serif; }
 .itp-sayfa-tablo td { border: 1px solid #9a9a9a; padding: 2px 3px; vertical-align: top; white-space: pre-wrap;
   overflow-wrap: anywhere; overflow: hidden; }
+/* düzenleyicide aktivite satırına dokununca «Hücreyi düzelt» açılır */
+.itp-sayfa-tablo tr.itp-hedef { cursor: pointer; }
+.itp-sayfa-tablo tr.itp-hedef:active td { filter: brightness(.9); }
 .itp-sayfa-ad { margin: 12px 0 4px; font-size: 14px; color: var(--soluk); }
 .itp-logo { display: block; max-width: 100%; height: auto; }
 .itp-gorunum-cubugu button[aria-pressed="true"] { outline: 2px solid var(--vurgu); }
