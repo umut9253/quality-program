@@ -119,7 +119,7 @@ function dilUygula(dil, katalog) {
 }
 // Jetonlu isteğe sunucu kullanıcının kendi dilini verir; jetonsuzda ?dil= esas (giriş ekranı)
 function katalogYukle(dil) {
-  return getir("/api/katalog?dil=" + dil).then(function (r) { dilUygula(r.dil, r.katalog); },
+  return getir("/api/katalog?dil=" + dil).then(function (r) { dilUygula(r.dil, r.katalog); katalogSakla(r.dil, r.katalog); },
     function () {
       DIL = "tr"; KATALOG = {}; statikYaz();   // katalog alınamadı: Türkçe kaynak metinle devam (kaydedilmez)
     });
@@ -170,14 +170,16 @@ function istek(yontem, yol, govde, ekBasliklar) {
   }, function () { throw { tur: "ag" }; }).then(function (y) {
     if (y.kod === 401 && yol !== "/api/giris") { oturumKapandi(); throw { tur: "oturum" }; }
     if (y.kod >= 400) throw { tur: "sunucu", kod: y.kod, mesaj: y.v.hata, kalan: y.v.kalan_sn, cakisma: y.v.cakisma };
+    if (yontem !== "GET") kayitSonrasi(yol);   // çevrimdışı kopyada yalnız ilgili yollar tazelenir
     return y.v;
   });
 }
-function getir(yol) { return istek("GET", yol); }
+function getir(yol) { return cevrimdisi.acik ? kopyadanGetir(yol) : istek("GET", yol); }   // çevrimdışı: ağa gidilmez
 
 /* ── giriş / oturum ──────────────────────────────────────────── */
 function oturumKapandi() {
   yoneticiYoklamaDurdur();
+  cevrimdisi.nesil++;   // süren eşitleme 401'den sonra kopya yazamaz
   depo("jeton", null); depo("kullanici", null);
   durum.onbellek = {}; durum.etiketler = null;
   durum.form = null; paneliKapat();   // açık panel girişin üstünde kalmasın (kayıp onayı sorulmaz)
@@ -188,6 +190,7 @@ function girisGoster(mesaj) {
   beklemeDurdur();
   document.getElementById("giris-formu").hidden = false;
   document.getElementById("giris-bekleme").hidden = true;
+  document.getElementById("giris-cevrimdisi").hidden = true;
   document.body.classList.add("girissiz");
   var kutu = document.getElementById("giris");
   kutu.hidden = false;
@@ -219,13 +222,16 @@ function girisYap(e) {
 // Oturum jetonu + kullanıcı saklanır; kullanıcının kayıtlı dili esas (V-TE-1): farklıysa katalog yeniden yüklenir
 function oturumuKur(g) {
   depo("jeton", g.jeton); depo("kullanici", g.kullanici);
+  var kopyaHazir = cevrimdisiOturum(g.kullanici);   // yeni DEK; başka kullanıcının kopyası silinir
   return getir("/api/ben").then(function (b) { return b.dil !== DIL ? katalogYukle(b.dil) : undefined; })
-    .then(null, function () { /* dil alınamadı: mevcut dille devam */ });
+    .then(null, function () { /* dil alınamadı: mevcut dille devam */ })
+    .then(function () { return kopyaHazir; });
 }
 function acilisTamam() {
   document.getElementById("giris").hidden = true;
   document.body.classList.remove("girissiz");
   kullaniciGoster(); goster(); yoneticiYoklamaBaslat();
+  esitleBaslat();   // çevrimdışı kopya: her başarılı çevrimiçi girişte (cihaz onayıyla gelen dahil)
 }
 
 /* ── cihaz eşleme (spec 2026-11-26) ──────────────────────────────
@@ -410,7 +416,8 @@ function dilDegistir() {
   var dugme = document.getElementById("dil"), yeni = DIL === "tr" ? "en" : "tr";
   dugme.disabled = true;
   istek("PUT", "/api/ben/dil", { dil: yeni }).then(function () {
-    return getir("/api/katalog").then(function (r) { dilUygula(r.dil, r.katalog); goster(); },
+    // anlık görüntü dile bağlı (durum adları sunucuda çevrilir): dil değişince yeniden eşitlenir
+    return getir("/api/katalog").then(function (r) { dilUygula(r.dil, r.katalog); katalogSakla(r.dil, r.katalog); goster(); esitleBaslat(); },
       function () { location.reload(); });   // dil sunucuda değişti ama katalog alınamadı: açılış akışı dili yeniden kurar
   }, function (h) {
     if (h && h.tur === "oturum") return;
@@ -419,13 +426,19 @@ function dilDegistir() {
           function () { dugme.disabled = false; });   // dilUygula/goster hata atsa da düğme açılır
 }
 
+// Çıkış: çevrimdışı kopya ÖNCE yerelde silinir, sonra sunucuya bildirilir (yanıt beklenmez: ulaşılamayan
+// sunucu çıkışı geciktirmez). Nesil artar: süren eşitleme kopyayı geri yazamaz.
 function cikisYap() {
   yoneticiYoklamaDurdur();
-  istek("POST", "/api/cikis", {}).then(null, function () {}).then(function () {
-    depo("jeton", null); depo("kullanici", null);
+  cevrimdisi.nesil++;
+  var silinmedi = false;   // silinemezse çıkış yine sürer, kullanıcıya söylenir
+  return (cevrimdisiDestekli() ? kopyaSil() : Promise.resolve()).then(null, function () { silinmedi = true; }).then(function () {
+    if (cevrimdisi.acik) { location.reload(); return; }   // çevrimdışı: jeton yok, sunucuya gidilmez
+    istek("POST", "/api/cikis", {}).then(null, function () {});
+    depo("jeton", null); depo("kullanici", null); depo("dek", null);
     durum.onbellek = {}; durum.etiketler = null;
     icerik.replaceChildren();
-    girisGoster(t("Çıkış yapıldı."));
+    girisGoster(t("Çıkış yapıldı.") + (silinmedi ? " " + t("Çevrimdışı kopya silinemedi.") : ""));
   });
 }
 
@@ -1820,10 +1833,325 @@ function itpEditor(s, kid, v, tasinan) {
   durum.form = { degisti: kirli, kapaninca: function () { if (e.kaydedildi) { durum.onbellek.itp = null; goster(); } } };
 }
 
+/* ── çevrimdışı kopya: saklama ve şifreleme (spec 2026-12-15 §4.3) ──
+   Son eşitlemedeki veriler tablette yalnız şifreli durur: IndexedDB "kalite_cevrimdisi", depo "kopya"
+   (anahtarlar: veri = şifreli kayıt, katalog = şifresiz arayüz sözlüğü, saat = görülen en büyük zaman).
+   Veri anahtarı (DEK, AES-GCM 256) her çevrimiçi girişte yeni üretilir, jetonla aynı ömürde
+   sessionStorage'da durur; kalıcı olan yalnız Android Keystore ile sarılmış hali (Erisim.anahtarSar;
+   açmak tablet kilidi ister: Erisim.anahtarAc → erisimSonucu). Hesap şifresi bu akışa hiç girmez. */
+var CEVRIMDISI_SURUM = 1;
+var KOPYA_SINIR = 50 * 1024 * 1024;   // sıkışmış boyut sınırı: düşük bellekli tablet koruması
+var KOPYA_OMUR = 30 * 86400000;   // cihaz eşlemesinin 30 gün kuralıyla aynı
+var KOPYA_DEPO = null;   // IndexedDB sarmalayıcı (kopyaDeposu); testlerde sahtesi atanır
+var cevrimdisi = { acik: false, nesil: 0, veri: null, boyut: 0, sira: Promise.resolve() };
+var erisimBekleyen = null;   // anahtarAc sözü: Java sonucu erisimSonucu ile verir
+function apkYeni() { return typeof window !== "undefined" && !!window.Erisim && !!window.Erisim.anahtarSar; }
+function cevrimdisiDestekli() {   // APK 0.3 + WebCrypto + IndexedDB + gzip akışları
+  return apkYeni() && !!(window.crypto && window.crypto.subtle) && typeof indexedDB !== "undefined"
+    && typeof CompressionStream === "function" && typeof DecompressionStream === "function";
+}
+function kopyaDeposu() {
+  if (KOPYA_DEPO) return KOPYA_DEPO;
+  function ac() {
+    return new Promise(function (ok, red) {
+      var q = indexedDB.open("kalite_cevrimdisi", 1);
+      q.onupgradeneeded = function () { q.result.createObjectStore("kopya"); };
+      q.onsuccess = function () { ok(q.result); };
+      q.onerror = function () { red(q.error); };
+    });
+  }
+  function islem(kip, fn) {
+    return ac().then(function (db) {
+      return new Promise(function (ok, red) {
+        var tx = db.transaction("kopya", kip), r = fn(tx.objectStore("kopya"));
+        tx.oncomplete = function () { db.close(); ok(r ? r.result : undefined); };
+        tx.onerror = tx.onabort = function () { db.close(); red(tx.error); };   // yazılamadı: eski kayıt kalır
+      });
+    });
+  }
+  KOPYA_DEPO = {
+    oku: function (ad) { return islem("readonly", function (s) { return s.get(ad); }); },
+    yaz: function (ad, v) { return islem("readwrite", function (s) { s.put(v, ad); }); },
+    sil: function (ad) { return islem("readwrite", function (s) { s.delete(ad); }); }
+  };
+  return KOPYA_DEPO;
+}
+function kopyaOku() { return kopyaDeposu().oku("veri").then(function (v) { return v || null; }); }
+function kopyaYaz(kayit) { return kopyaDeposu().yaz("veri", kayit); }
+function kopyaSil() { return kopyaDeposu().sil("veri"); }
+// Arayüz sözlüğü kişisel/kurumsal veri içermez: şifresiz, çevrimdışı giriş ekranı doğru dilde açılsın
+function katalogSakla(dil, katalog) {
+  if (!cevrimdisiDestekli()) return;
+  kopyaDeposu().yaz("katalog", { dil: dil, katalog: katalog || {} })
+    .then(null, function () { esitlemeYaz(t("Çevrimdışı giriş ekranının dili kaydedilemedi.")); });
+}
+function saatGordu(ms) {   // görülen en büyük zaman: tablet saati geri alınırsa kopya açılmaz
+  var d = kopyaDeposu();
+  return d.oku("saat").then(function (s) { if (!(s >= ms)) return d.yaz("saat", ms); });   // hata çağırana gider
+}
+function kopyaDurumu(kayit, simdi, gorulen) {
+  if (!kayit) return "yok";
+  if (kayit.surum !== CEVRIMDISI_SURUM) return "surum";
+  if (simdi + 5 * 60000 < (gorulen || 0)) return "saat";   // 5 dk: saat eşitlemesinin küçük geri kaymaları
+  if (simdi - kayit.zaman > KOPYA_OMUR) return "eski";
+  return "tamam";
+}
+function b64(bayt) {
+  var s = "", b = new Uint8Array(bayt);
+  for (var i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
+  return btoa(s);
+}
+function b64Coz(s) {
+  var h = atob(s), b = new Uint8Array(h.length);
+  for (var i = 0; i < h.length; i++) b[i] = h.charCodeAt(i);
+  return b;
+}
+function dekUret() { var b = new Uint8Array(32); crypto.getRandomValues(b); return b64(b); }
+function akis(veri, donusum) { return new Response(new Blob([veri]).stream().pipeThrough(donusum)); }
+function kopyaAAD(ad) { return new TextEncoder().encode(ad + "\n" + CEVRIMDISI_SURUM); }
+function sifrele(dek, ad, nesne) {   // gzip'li JSON → AES-GCM (her yazışta yeni 12 bayt IV)
+  return akis(JSON.stringify(nesne), new CompressionStream("gzip")).arrayBuffer().then(function (gz) {
+    if (gz.byteLength > KOPYA_SINIR) throw { tur: "buyuk" };
+    var iv = new Uint8Array(12);
+    crypto.getRandomValues(iv);
+    return crypto.subtle.importKey("raw", b64Coz(dek), "AES-GCM", false, ["encrypt"]).then(function (k) {
+      return crypto.subtle.encrypt({ name: "AES-GCM", iv: iv, additionalData: kopyaAAD(ad) }, k, gz);
+    }).then(function (s) { return { iv: b64(iv), sifreli: s }; });
+  });
+}
+function coz(dek, kayit) {   // DEK açıldı ama veri açılamadı = kopya bozuk
+  return Promise.resolve().then(function () {
+    return crypto.subtle.importKey("raw", b64Coz(dek), "AES-GCM", false, ["decrypt"]);
+  }).then(function (k) {
+    return crypto.subtle.decrypt({ name: "AES-GCM", iv: b64Coz(kayit.iv), additionalData: kopyaAAD(kayit.kullanici_adi) },
+                                 k, kayit.sifreli);
+  }).then(function (gz) { return akis(gz, new DecompressionStream("gzip")).text(); })
+    .then(function (m) { return JSON.parse(m); })
+    .then(null, function () { throw { tur: "bozuk" }; });
+}
+function erisimSonucu(json) {   // MainActivity anahtarAc sonucunu buraya verir (evaluateJavascript)
+  var b = erisimBekleyen;
+  erisimBekleyen = null;
+  if (b) b(JSON.parse(json));
+}
+function anahtarAc(sarili) {   // kilit ekranı açıkken ikinci istek: Java da "hata" verir; ilk söz kaybolmasın
+  if (erisimBekleyen) return Promise.resolve({ durum: "hata" });
+  return new Promise(function (ok) { erisimBekleyen = ok; window.Erisim.anahtarAc(sarili); });
+}
+
+/* ── çevrimdışı kopya: eşitleme (spec 2026-12-15 §4.2) ─────────
+   Var olan GET uçları SIRAYLA çağrılır (yeni sunucu ucu yok). 404 → kayıt düşer, 409 → hata olarak
+   saklanır; ağ / 5xx / 401 → iptal, eski kopya aynen kalır. Nesil sayacı: Çıkış ya da kullanıcı
+   değişimi süren eşitlemeyi durdurur, kopya geri yazılmaz. «Yenile» tam eşitleme yapmaz. */
+var ESITLEME_YOLLARI = ["/api/ben", "/api/etiketler", "/api/ozet", "/api/wps", "/api/pqr", "/api/std", "/api/cert", "/api/itp"];
+function sirayla(liste, fn) {
+  return liste.reduce(function (p, x, i) { return p.then(function () { return fn(x, i); }); }, Promise.resolve());
+}
+function kopyaGetir(yol, yanitlar) {
+  return istek("GET", yol).then(function (v) { yanitlar[yol] = v; }, function (h) {
+    if (h && h.tur === "sunucu" && h.kod === 404) { delete yanitlar[yol]; return; }   // bu arada silindi
+    if (h && h.tur === "sunucu" && h.kod === 409) { yanitlar[yol] = { _hata: h }; return; }   // bozuk kayıt
+    throw h;
+  });
+}
+function itpKayitYollari(yanitlar) {
+  return (((yanitlar["/api/itp"] || {}).kayitlar) || []).map(function (k) { return "/api/itp/" + k._id; });
+}
+function kuyruk(is) {   // tam ve kayıt sonrası eşitlemeler üst üste binmez
+  var p = cevrimdisi.sira.then(function () { return is(); });
+  cevrimdisi.sira = p.then(null, function () {});
+  return p;
+}
+function esitle(ilerleme) {
+  var nesil = cevrimdisi.nesil, k = depo("kullanici"), dek = depo("dek"), yanitlar = {};
+  var toplam = ESITLEME_YOLLARI.length;
+  function adim(yol, sira) {
+    if (nesil !== cevrimdisi.nesil) throw { tur: "iptal" };   // Çıkış: sonraki istek atılmaz
+    ilerleme(sira, toplam);
+    return kopyaGetir(yol, yanitlar);
+  }
+  return sirayla(ESITLEME_YOLLARI, function (yol, i) { return adim(yol, i + 1); }).then(function () {
+    var idler = itpKayitYollari(yanitlar);
+    toplam += idler.length;
+    return sirayla(idler, function (yol, i) { return adim(yol, ESITLEME_YOLLARI.length + i + 1); });
+  }).then(function () { return kopyaKaydet(nesil, k, dek, yanitlar); });
+}
+function kopyaKaydet(nesil, k, dek, yanitlar) {
+  var zaman = Date.now();
+  var anlik = { surum: CEVRIMDISI_SURUM, zaman: zaman, kullanici: k, dil: DIL, yanitlar: yanitlar };
+  return sifrele(dek, k.ad, anlik).then(function (s) {
+    if (nesil !== cevrimdisi.nesil) return "iptal";
+    var sarili = window.Erisim.anahtarSar(dek);
+    if (!sarili) throw { tur: "anahtar" };
+    return kopyaYaz({ kullanici_adi: k.ad, sarili_dek: sarili, iv: s.iv, sifreli: s.sifreli,
+                      surum: CEVRIMDISI_SURUM, zaman: zaman, nesil: nesil })
+      .then(null, function () { throw { tur: "yazilamadi" }; })
+      .then(function () {
+        if (nesil !== cevrimdisi.nesil) return kopyaSil().then(function () { return "iptal"; });   // yazarken Çıkış
+        cevrimdisi.boyut = s.sifreli.byteLength;
+        return saatGordu(zaman).then(function () { return "tamam"; });   // yazılamazsa «Son eşitleme başarısız»
+      });
+  });
+}
+function esitlemeYaz(m) { document.getElementById("esitleme").textContent = m; }
+function zamanYaz(ms) {
+  return new Date(ms).toLocaleString(yerel(), { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+function esitleBaslat() {
+  if (cevrimdisi.acik || !apkYeni() || !depo("jeton")) return Promise.resolve("yok");   // eski APK / tarayıcı: sessiz
+  if (!cevrimdisiDestekli()) { esitlemeYaz(t("Bu cihazda çevrimdışı kopya desteklenmiyor.")); return Promise.resolve("desteksiz"); }
+  if (!window.Erisim.kilitVar()) { esitlemeYaz(t("Çevrimdışı kopya için tablete ekran kilidi koyun.")); return Promise.resolve("kilitYok"); }
+  if (!depo("dek")) depo("dek", dekUret());
+  return kuyruk(function () {
+    return esitle(function (i, n) { esitlemeYaz(t("Eşitleniyor {i}/{n}", { i: i, n: n })); });
+  }).then(function (s) {
+    if (s === "tamam") esitlemeYaz(t("Son eşitleme: {zaman} ({kb} KB)", { zaman: zamanYaz(Date.now()), kb: Math.round(cevrimdisi.boyut / 1024) }));
+    return s;
+  }, function (h) {
+    if (h && h.tur === "iptal") return "iptal";
+    esitlemeYaz(h && h.tur === "buyuk" ? t("Çevrimdışı kopya çok büyük (50 MB üstü); eşitlenmedi.")
+      : h && h.tur === "yazilamadi" ? t("Eşitleme kaydedilemedi; eski kopya korunuyor.") : t("Son eşitleme başarısız"));
+    return "hata";
+  });
+}
+function cevrimdisiOturum(k) {   // her başarılı çevrimiçi girişte yeni DEK; tablette tek kopya (son giren)
+  if (!cevrimdisiDestekli()) return Promise.resolve();
+  depo("dek", dekUret());
+  return kopyaOku().then(function (kayit) {
+    if (kayit && kayit.kullanici_adi !== k.ad) {
+      cevrimdisi.nesil++;
+      // silinemezse görünür ileti; sonraki başarılı eşitleme aynı kaydın üstüne yeni kullanıcıyla yazar
+      return kopyaSil().then(null, function () { esitlemeYaz(t("Önceki kullanıcının çevrimdışı kopyası silinemedi.")); });
+    }
+  }).then(null, function () {});
+}
+function kayitYollari(yol) {   // saf: yazma ucu → kopyada tazelenecek GET yolları (null: kopyayı etkilemez)
+  var p = String(yol).split("?")[0];
+  if (/^\/api\/itp\/(olustur|duzelt)$/.test(p)) return null;
+  var m = /^\/api\/(wps|pqr|std|cert|itp)(?:\/(\d+))?(?:\/[a-z-]+)?$/.exec(p);
+  if (!m) return null;
+  if (m[1] !== "itp") return ["/api/ozet", "/api/" + m[1]];
+  return ["/api/ozet", "/api/itp"].concat(m[2] ? ["/api/itp/" + m[2]] : []);
+}
+function kayitSonrasi(yol) {   // yazma başarılı: kayıt ve listeler tazelenir (tam eşitleme değil)
+  var yollar = kayitYollari(yol);
+  if (!yollar || cevrimdisi.acik || !depo("dek") || !cevrimdisiDestekli() || !window.Erisim.kilitVar()) return;
+  kuyruk(function () { return kopyaKismi(yollar); })
+    .then(null, function () { esitlemeYaz(t("Son eşitleme başarısız")); });
+}
+function kopyaKismi(yollar) {
+  var nesil = cevrimdisi.nesil, k = depo("kullanici"), dek = depo("dek");
+  return kopyaOku().then(function (kayit) {
+    if (!kayit || !k || kayit.kullanici_adi !== k.ad) return "yok";   // tam eşitleme yoksa kısmi yapılmaz
+    return coz(dek, kayit).then(function (anlik) {
+      var y = anlik.yanitlar;
+      return sirayla(yollar, function (yol) { return kopyaGetir(yol, y); }).then(function () {
+        var gerekli = itpKayitYollari(y);
+        Object.keys(y).forEach(function (a) { if (/^\/api\/itp\/\d+$/.test(a) && gerekli.indexOf(a) < 0) delete y[a]; });
+        return sirayla(gerekli.filter(function (a) { return !(a in y); }), function (yol) { return kopyaGetir(yol, y); });
+      }).then(function () { return kopyaKaydet(nesil, k, dek, y); });
+    });
+  });
+}
+
+/* ── çevrimdışı mod (spec 2026-12-15 §4.4) ──────────────────────
+   Yalnız AÇILIŞTA girilir: kopya varsa ve /api/katalog 5 sn'de yanıt vermezse. Sayfa kabuk kopyasından
+   gelse de (Erisim.cevrimdisi) yoklama yapılır: kabuk indirmesi 4 sn'de düşüp sunucu yine ulaşılabilir
+   olabilir (Görev 3 kapı sonucu); yanıt gelirse çevrimiçi kalınır. Çevrimiçi oturumdaki ağ hataları
+   bugünkü gibi ileti verir; arayüz kendiliğinden çevrimdışına dönmez (açık form kaybolmaz).
+   Giriş: tablet kilidi (şifre yok). */
+function sunucuYoklamasi() {   // true = 5 sn içinde yanıt yok (çevrimdışı)
+  var ac = new AbortController(), z = setTimeout(function () { ac.abort(); }, 5000);
+  return fetch("/api/katalog?dil=tr", { cache: "no-store", signal: ac.signal })
+    .then(function () { return false; }, function () { return true; })
+    .then(function (c) { clearTimeout(z); return c; });
+}
+function cevrimdisiMi() {
+  if (!cevrimdisiDestekli()) return Promise.resolve(false);
+  return kopyaOku().then(function (kayit) {
+    return kayit ? sunucuYoklamasi() : false;
+  }, function () { return false; });
+}
+function acilis() {   // önce katalog (son kullanılan dil; oturum varsa kullanıcının kendi dili), sonra ekran
+  return cevrimdisiMi().then(function (c) {
+    if (c) return cevrimdisiGirisGoster().then(null, function () { girisGoster(t("Kopya okunamadı; bağlanın.")); });
+    return katalogYukle(dilOku()).then(function () { kullaniciGoster(); goster(); if (depo("jeton")) yoneticiYoklamaBaslat(); });
+  });
+}
+function cevrimdisiGirisGoster() {
+  var d = kopyaDeposu();
+  return Promise.all([kopyaOku(), d.oku("saat"), d.oku("katalog")]).then(function (a) {
+    var kayit = a[0], durumu = kopyaDurumu(kayit, Date.now(), a[1]);
+    if (a[2]) dilUygula(a[2].dil, a[2].katalog);   // şifresiz katalog: kilit sorulmadan doğru dil
+    return (durumu === "eski" ? kopyaSil() : Promise.resolve()).then(function () {
+      if (durumu === "eski" || durumu === "yok") {
+        girisGoster(t("Sunucuya ulaşılamıyor. Bilgisayarda tablet sunucusunun açık ve tabletin aynı Wi-Fi ağında olduğunu kontrol edin."));
+        return;
+      }
+      girisGoster("");
+      document.getElementById("giris-formu").hidden = true;
+      document.getElementById("giris-cevrimdisi").hidden = false;
+      document.getElementById("cevrimdisi-bilgi").textContent =
+        t("{ad} · son eşitleme: {zaman}", { ad: kayit.kullanici_adi, zaman: zamanYaz(kayit.zaman) });
+      document.getElementById("cevrimdisi-mesaj").textContent = durumu === "saat"
+        ? t("Tablet saati geri alınmış görünüyor; kopya açılmadı. Saati düzeltin ya da bağlanın.")
+        : durumu === "surum" ? t("Bağlanıp yeniden eşitleyin.") : "";
+      document.getElementById("cevrimdisi-ac").hidden = durumu !== "tamam";
+    });
+  });
+}
+function cevrimdisiAc() {   // «Çevrimdışı aç»: Android kilit ekranı → DEK → kopya
+  var dugme = document.getElementById("cevrimdisi-ac"), mesaj = document.getElementById("cevrimdisi-mesaj");
+  dugme.disabled = true; mesaj.textContent = "";
+  return kopyaOku().then(function (kayit) {
+    if (!kayit) return cevrimdisiGirisGoster();
+    return anahtarAc(kayit.sarili_dek).then(function (s) {
+      if (s.durum === "iptal") return;   // kilit ekranı kapatıldı: bu ekranda kalınır, kopya durur
+      if (s.durum === "gecersiz" || s.durum === "kilitYok") {
+        return kopyaSil().then(function () { cevrimdisiKapandi(t("Tablet kilidi değişti; bağlanıp yeniden eşitleyin.")); });
+      }
+      if (s.durum !== "tamam") { mesaj.textContent = t("Tablet kilidi açılamadı."); return; }
+      return coz(s.dek, kayit).then(cevrimdisiBasla, function () {
+        return kopyaSil().then(function () { cevrimdisiKapandi(t("Kopya okunamadı; bağlanın.")); });
+      });
+    });
+  }).then(function () { dugme.disabled = false; },
+          function () { dugme.disabled = false; mesaj.textContent = t("Tablet kilidi açılamadı."); });
+}
+function cevrimdisiKapandi(m) {   // kopya silindi: açma düğmesi gider, ileti kalır
+  document.getElementById("cevrimdisi-ac").hidden = true;
+  document.getElementById("cevrimdisi-mesaj").textContent = m;
+}
+function cevrimdisiBasla(anlik) {
+  cevrimdisi.acik = true;
+  cevrimdisi.veri = anlik.yanitlar;
+  saatGordu(Date.now()).then(null, function () {   // yazılamazsa saat geri alma koruması eski değerde kalır
+    document.getElementById("cevrimdisi-serit").textContent += " " + t("Tablet saati kaydedilemedi.");
+  });
+  depo("kullanici", anlik.kullanici);   // jeton yazılmaz
+  ["dil", "yenile", "esitle"].forEach(function (id) { document.getElementById(id).hidden = true; });
+  document.getElementById("baglan").hidden = false;
+  seritGoster(0);   // cihaz şeridi; yönetici yoklaması hiç başlatılmaz
+  var serit = document.getElementById("cevrimdisi-serit");
+  serit.textContent = t("Çevrimdışı — son eşitleme: {zaman}", { zaman: zamanYaz(anlik.zaman) });
+  serit.hidden = false;
+  document.getElementById("giris").hidden = true;
+  document.body.classList.remove("girissiz");
+  kullaniciGoster(); goster();
+}
+function kopyadanGetir(yol) {   // sessiz boş yok: kopyada olmayan yol açık iletiyle reddedilir
+  var y = cevrimdisi.veri[String(yol).split("?")[0]];
+  if (y === undefined) return Promise.reject({ tur: "sunucu", kod: 0, mesaj: t("Bu veri çevrimdışı kopyada yok.") });
+  if (y && y._hata) return Promise.reject(y._hata);
+  var v = kopya(y);
+  v.duzenleyebilir = false; v.indirebilir = false;   // Okuyucu yolu: Yeni / Düzenle / Sil / Excel / Onay … gizlenir
+  return Promise.resolve(v);
+}
+
 /* ── gezinme ─────────────────────────────────────────────────── */
 function git(bolum) { location.hash = "#" + bolum; }
 function goster() {
-  if (!depo("jeton")) { girisGoster(); return; }
+  if (!depo("jeton") && !cevrimdisi.acik) { girisGoster(); return; }
   var bolum = (location.hash || "#ana").slice(1);
   if (!BOLUM_ADI[bolum]) bolum = "ana";
   durum.bolum = bolum;
@@ -1839,8 +2167,9 @@ function goster() {
     return bolum === "ana" ? anaSayfa() : bolum === "itp" ? itpSayfasi() : listeSayfasi(bolum);
   })
     .then(function () {
-      document.getElementById("baglanti").textContent = t("Bağlı: {host}", { host: location.host }) + "  ·  " +
-        new Date().toLocaleTimeString(yerel(), { hour: "2-digit", minute: "2-digit" });
+      document.getElementById("baglanti").textContent = cevrimdisi.acik ? t("Çevrimdışı")
+        : t("Bağlı: {host}", { host: location.host }) + "  ·  " +
+          new Date().toLocaleTimeString(yerel(), { hour: "2-digit", minute: "2-digit" });
       icerik.scrollTop = 0;
     }, hataGoster);
 }
@@ -1862,11 +2191,16 @@ if (!(window.Erisim && window.Erisim.ayarlar)) document.getElementById("ayarlar"
 document.getElementById("giris-formu").onsubmit = girisYap;
 document.getElementById("bekleme-vazgec").onclick = beklemeVazgec;
 document.getElementById("cihaz-serit").onclick = cihazPaneli;
+document.getElementById("esitle").onclick = function () { esitleBaslat(); };
+document.getElementById("esitle").hidden = !apkYeni();   // eski APK / tarayıcı: çevrimdışı kopya yok
 // Menü düğmeleri, geri/ileri ve elle hash değişimi buradan geçer: kaydedilmemiş değişiklikte İptal ->
 // adres eski bölüme geri alınır (replaceState hashchange tetiklemez, döngü olmaz), form açık kalır.
 window.addEventListener("hashchange", function () {
   if (!kaybiOnayla()) { history.replaceState(null, "", "#" + durum.bolum); return; }
   goster();
 });
-// Açılış: önce katalog (son kullanılan dil; oturum varsa kullanıcının kendi dili), sonra ekran
-katalogYukle(dilOku()).then(function () { kullaniciGoster(); goster(); if (depo("jeton")) yoneticiYoklamaBaslat(); });
+document.getElementById("cevrimdisi-ac").onclick = cevrimdisiAc;
+document.getElementById("cevrimdisi-dene").onclick = yenile;
+document.getElementById("baglan").onclick = yenile;   // «Bağlanmayı dene»: APK sunucuyu yeniden dener
+// Açılış: çevrimdışı mı (kopya var + sunucuya ulaşılamıyor), değilse bugünkü akış
+acilis();

@@ -9,6 +9,7 @@
 </head>
 <body>
 <button class="cihaz-serit" id="cihaz-serit" type="button" hidden></button>
+<div class="cevrimdisi-serit" id="cevrimdisi-serit" role="status" hidden></div>
 <div class="uygulama">
   <nav class="menu" aria-label="Bölümler" data-t-aria="Bölümler">
     <div class="marka">Kalite<br><span>Yönetim Sistemi</span></div>
@@ -24,10 +25,13 @@
     <div class="menu-alt">
       <div class="kullanici" id="kullanici"></div>
       <button class="menu-dugme kucuk" id="yenile"><span class="ikon">↻</span><span data-t="Yenile">Yenile</span></button>
+      <button class="menu-dugme kucuk" id="baglan" hidden><span class="ikon">↻</span><span data-t="Bağlanmayı dene">Bağlanmayı dene</span></button>
       <button class="menu-dugme kucuk" id="dil"><span class="ikon">A</span><span id="dil-ad">English</span></button>
+      <button class="menu-dugme kucuk" id="esitle" hidden><span class="ikon">⇣</span><span data-t="Çevrimdışı kopyayı güncelle">Çevrimdışı kopyayı güncelle</span></button>
       <button class="menu-dugme kucuk" id="ayarlar"><span class="ikon">⚙</span><span data-t="Bağlantı">Bağlantı</span></button>
       <button class="menu-dugme kucuk" id="cikis"><span class="ikon">⎋</span><span data-t="Çıkış">Çıkış</span></button>
       <div class="baglanti" id="baglanti">—</div>
+      <div class="esitleme" id="esitleme" role="status"></div>
     </div>
   </nav>
   <main id="icerik" tabindex="-1"></main>
@@ -50,6 +54,13 @@
     <div class="onay-kodu" id="bekleme-kod" aria-live="polite"></div>
     <p class="form-mesaj" id="bekleme-mesaj" role="alert"></p>
     <button class="tehlike" id="bekleme-vazgec" type="button" data-t="Vazgeç">Vazgeç</button>
+  </div>
+  <div class="giris-kart" id="giris-cevrimdisi" hidden>
+    <h1 data-t="Çevrimdışı giriş">Çevrimdışı giriş</h1>
+    <p class="alt-baslik" id="cevrimdisi-bilgi"></p>
+    <p class="form-mesaj" id="cevrimdisi-mesaj" role="alert"></p>
+    <button class="birincil" id="cevrimdisi-ac" type="button" data-t="Çevrimdışı aç">Çevrimdışı aç</button>
+    <button class="ikincil" id="cevrimdisi-dene" type="button" data-t="Bağlanmayı dene">Bağlanmayı dene</button>
   </div>
 </div>
 

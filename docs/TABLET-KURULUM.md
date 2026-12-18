@@ -82,6 +82,40 @@ derlemede gömülür). `data/tls/` silinir ya da sertifika yenilenirse `python t
 ile APK yeniden derlenip tablete kurulmalıdır; aksi halde tablet "sertifika doğrulanamadı" der.
 Bu, ağdaki birinin araya girip kendini sunucu gibi göstermesini engeller.
 
+## Çevrimdışı okuma (sürüm 0.3.1)
+
+Sunucuya ulaşılamasa da (ağ yok, bilgisayar kapalı) tablette son eşitlenen kayıtlar **salt okunur**
+açılabilir. Kopya tablette şifreli durur; anahtarı tabletin kendi ekran kilidi korur.
+
+**Kurulum:** APK 0.3.1 (versionCode 4) eski sürümün **üzerine** kurulur. Önce kaldırmayın:
+kaldırırsanız cihaz anahtarı ve sunucu adresi silinir, yeniden onay gerekir.
+
+**Ön koşul:** tablette ekran kilidi (PIN, desen ya da şifre) olmalı. Kilit yoksa çevrimdışı kopya
+alınmaz; uygulama bunu bir kez bildirir ("Çevrimdışı kopya için tablete ekran kilidi koyun.").
+Huawei BKY-W09'da kilit sorulduğunda **tablet PIN'i** istenir; yüz tanıma bu anahtar için kabul
+edilmez (zayıf biyometri).
+
+**Kopya ne zaman güncellenir:** girişten sonra, menüdeki **Çevrimdışı kopyayı güncelle** ile, dil
+değişince ve her kayıttan sonra (yalnız ilgili liste). Durum, ekranda "Son eşitleme: …" olarak görünür.
+
+**Çevrimdışı açma:** uygulama açılışta sunucuyu 5 sn dener. Sunucu yanıt verirse normal çevrimiçi
+açılır (kayıtlı kopya olsa bile). Yanıt yoksa "Çevrimdışı giriş" ekranı gelir: **Çevrimdışı aç**'a
+dokunup tablet PIN'inizi girin. Açılınca üstte "Çevrimdışı — son eşitleme: …" şeridi görünür;
+kayıtlar yalnız okunur (yazma, Excel, onay ve düzeltme düğmeleri yoktur). Ağ gelince
+**Bağlanmayı dene** ile çevrimiçine dönün.
+
+**Kopya şu durumlarda silinir** (bağlanıp yeniden eşitlemek gerekir):
+- Çıkış yapınca,
+- 30 gün eşitlenmezse,
+- tabletin saati geri alınırsa,
+- sunucu adresi değişirse,
+- tablet ekran kilidi kaldırılırsa (anahtar geçersiz olur; PIN'i değiştirmek kopyayı silmez; "Tablet kilidi değişti; bağlanıp yeniden eşitleyin.").
+
+**Huawei AppGallery "Tehdit algılandı" derse:** bu, mağazanın otomatik tarayıcısının mağaza dışından kurulan
+(sideload) APK'larda kod kalıplarına bakarak verdiği bir uyarıdır (0.3.1'de tetikleyen kalıp azaltıldı); APK bu bilgisayardan kendi imzanızla
+derlenmiştir. **Yine de yükle**'ye dokunarak devam edin. APK'yı yalnız kendi kablo/aktarımınızdan
+kurun.
+
 ## HarmonyOS sürümü
 
 APK yalnızca Android uyumlu HarmonyOS'ta kurulur (2/3/4.x). **HarmonyOS NEXT (5.x)** APK
@@ -105,6 +139,11 @@ kendinden imzalı sertifika için bir kez uyarı gösterir; parmak izini yukarı
 | "Tablet uygulaması güncel değil" | Eski arayüz önbellekte: sayfayı yenileyin / APK'yı güncelleyin |
 | Tablet birden giriş ekranına döndü | Cihaz Cihazlar sayfasından kaldırılmış olabilir; yeniden girişte onay ister |
 | Masaüstünde "Ekran kilitlendi" | 5 dk işlem yapılmadı; kendi şifrenizi girin (açık düzenleme penceresi yerinde durur). "Programı kapat" açık pencereleri kaydetmeden kapatır |
+| "Çevrimdışı kopya için tablete ekran kilidi koyun." | Tablette ekran kilidi (PIN/desen/şifre) tanımlayın, sonra yeniden giriş yapın |
+| "Tablet kilidi değişti; bağlanıp yeniden eşitleyin." | Ekran kilidi kaldırılmış; kopya silindi. Sunucuya bağlanıp giriş yapın, kopya yeniden oluşur |
+| "Tablet kilidi açılamadı." | Tablet PIN'ini girin (yüz tanıma kabul edilmez); tekrar **Çevrimdışı aç** |
+| "Kopya okunamadı; bağlanın." | Kopya silindi; sunucuya bağlanıp giriş yapın |
+| Çevrimdışı giriş ekranı çıkıyor ama sunucu açık | Sunucu 5 sn içinde yanıt vermedi; **Bağlanmayı dene** |
 
 **Bilgisayardan ayrılırken Windows oturumunu da kilitleyin (Win+L):** program kendi ekranını
 kilitlese de, açık Windows oturumunda veritabanı dosyasına ve kurtarma aracına erişilebilir.

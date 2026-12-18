@@ -8,12 +8,15 @@ import android.os.Bundle;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
+import android.webkit.WebStorage;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import java.io.File;
 
 /** Sunucu adresi (yalnız https; bilgisayardaki sunucu penceresinde yazar). Kullanıcı adı ve
  *  şifre burada değil, web arayüzünde girilir; APK sır saklamaz. */
@@ -51,6 +54,17 @@ public class AyarlarActivity extends Activity {
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.topMargin = d * 2;
         k.addView(kaydet, lp);
+
+        k.addView(yazi("Çevrimdışı yoklaması: tabletin çevrimdışı kopya için gereken özelliklerini dener "
+            + "(tablet kilidi sorulur). Sonuç ana ekranda bir pencerede görünür; «Kopyala» ile alınabilir.", 16, false));
+        Button yokla = new Button(this);
+        yokla.setText("Çevrimdışı yoklaması");
+        yokla.setTextSize(18);
+        yokla.setAllCaps(false);
+        yokla.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { yoklama(); }
+        });
+        k.addView(yokla);
 
         ScrollView sv = new ScrollView(this);
         sv.addView(k);
@@ -96,8 +110,25 @@ public class AyarlarActivity extends Activity {
             return;
         }
         if (!a.startsWith("https://")) a = "https://" + a;
-        getSharedPreferences(MainActivity.TERCIH, MODE_PRIVATE).edit()
-            .putString("sunucu", a).remove("anahtar").apply();   // eski sürümün anahtarını sil
+        SharedPreferences t = getSharedPreferences(MainActivity.TERCIH, MODE_PRIVATE);
+        if (!a.equals(t.getString("sunucu", ""))) {
+            // Yeni adres = yeni origin (yeni cihaz onayı da gerekir): sahipsiz şifreli veri kalmasın (spec §4.1)
+            Kabuk.temizle(new File(getFilesDir(), "kabuk"), a);
+            WebStorage.getInstance().deleteAllData();
+            Anahtar.sil(Anahtar.TAKMA);
+        }
+        t.edit().putString("sunucu", a).remove("anahtar").apply();   // eski sürümün anahtarını sil
+        finish();
+    }
+
+    /** Cihaz yoklaması (spec §5.1): ana ekrana dönülür; açık sayfada WebView ve Keystore denetlenir. */
+    private void yoklama() {
+        if (!getSharedPreferences(MainActivity.TERCIH, MODE_PRIVATE).getString("sunucu", "")
+                .startsWith("https://")) {
+            Toast.makeText(this, "Önce sunucu adresini kaydedin", Toast.LENGTH_LONG).show();
+            return;
+        }
+        MainActivity.yoklamaIste = true;
         finish();
     }
 }

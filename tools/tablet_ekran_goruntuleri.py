@@ -338,6 +338,37 @@ def _cek(s, adres, dizin, db):
     s.bekle(PANEL_HAZIR + " && document.querySelector('.cihaz-talep .onay-kodu') && "
             "!document.getElementById('cihaz-serit').hidden", "cihaz onay paneli")
     yollar.append(s.kaydet(dizin / "16-tablet-device-approval.png"))
+
+    # ── çevrimdışı salt okunur okuma ──────────────────────────────────────────────────────────
+    # Keystore köprüsü (window.Erisim) tarayıcıda yok; çevrimdışı arayüz kabuğu (şerit, salt okunur
+    # menü, giriş kartı) yüklü sayfanın üzerine uygulanır — kullanıcının gördüğü ekranın birebir
+    # aynısı, kripto/çözme taklidi gerektirmez. Gösterilen veriler yine kurgusaldır.
+    ESITLEME = "new Date(2026, 11, 18, 15, 0).getTime()"   # sabit "son eşitleme": tekrar üretilebilir
+    s.js("paneliKapat(); document.getElementById('cihaz-serit').hidden = true")
+    _bolum(s, "ana", "çevrimdışı öncesi ana sayfa")
+    s.js("cevrimdisi.acik = true;"
+         "['dil', 'yenile', 'esitle'].forEach(function (id) { document.getElementById(id).hidden = true; });"
+         "document.getElementById('baglan').hidden = false;"
+         "document.getElementById('baglanti').textContent = t('Çevrimdışı');"
+         "var sr = document.getElementById('cevrimdisi-serit');"
+         f"sr.textContent = t('Çevrimdışı — son eşitleme: {{zaman}}', {{ zaman: zamanYaz({ESITLEME}) }});"
+         "sr.hidden = false")
+    s.bekle("!document.getElementById('cevrimdisi-serit').hidden", "çevrimdışı şerit")
+    yollar.append(s.kaydet(dizin / "18-tablet-offline-home.png"))
+
+    # çevrimdışı giriş kartı: oturum temizlenip sayfa yeniden yüklenir (giriş ekranı gelir),
+    # form yerine kart gösterilir
+    s.js("sessionStorage.clear()")
+    s("Page.reload")
+    s.bekle("document.readyState === 'complete' && !document.getElementById('giris').hidden && "
+            "document.documentElement.lang === 'en'", "çevrimdışı giriş için giriş ekranı")
+    s.js("document.getElementById('giris-formu').hidden = true;"
+         "document.getElementById('giris-cevrimdisi').hidden = false;"
+         "document.getElementById('cevrimdisi-bilgi').textContent = "
+         f"t('{{ad}} · son eşitleme: {{zaman}}', {{ ad: 'J. Smith', zaman: zamanYaz({ESITLEME}) }});"
+         "document.getElementById('cevrimdisi-ac').hidden = false")
+    s.bekle("!document.getElementById('giris-cevrimdisi').hidden", "çevrimdışı giriş kartı")
+    yollar.append(s.kaydet(dizin / "17-tablet-offline-login.png"))
     return yollar
 
 

@@ -33,7 +33,7 @@ BT = SDK / "build-tools" / "34.0.0"
 ANDROID_JAR = SDK / "platforms" / "android-34" / "android.jar"
 IMZA = Path.home() / ".android" / "kalite-tablet.jks"
 PAROLA = IMZA.with_name("kalite-tablet-parola.txt")
-SURUM_KODU, SURUM_ADI = 2, "0.2"   # 0.2: HTTPS + sertifika sabitleme + kullanıcı girişi
+SURUM_KODU, SURUM_ADI = 4, "0.3.1"   # 0.3.1: ad doğrulama yalnız sunucu, Keystore anahtar yenileme; 0.3: çevrimdışı kabuk + Keystore (0.2: HTTPS + sabitleme + giriş)
 MIN_SDK, HEDEF_SDK = 24, 34
 
 

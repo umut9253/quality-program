@@ -80,6 +80,9 @@ function metinler(o) { return hepsi(o).map(function (x) { return x.textContent; 
 var bekleme = null;
 var CIHAZ_ANAHTARI = null;
 var yonetici = { zamanlayici: null };
+var cevrimdisi = { acik: false, nesil: 0 };   // çevrimdışı kopya: test_tablet_cevrimdisi_js.py ayrıca sınar
+function kayitSonrasi() {}
+function cevrimdisiOturum() { return Promise.resolve(); }
 """
 
 

@@ -33,6 +33,14 @@ In the ITP previews, standard-derived content is blurred (no standard data in th
 
 ![Tablet — device approval by the administrator](docs/ekran/16-tablet-device-approval.png)
 
+**Offline reading (read-only):** the tablet can show the data from when it was last online, with no
+network. The copy is stored encrypted on the tablet and unlocked with the tablet's own lock
+(PIN / biometrics). Making changes requires going back online and connecting to the server.
+
+| | |
+| --- | --- |
+| ![Tablet — offline sign-in](docs/ekran/17-tablet-offline-login.png) | ![Tablet — offline home (read-only)](docs/ekran/18-tablet-offline-home.png) |
+
 ## Ne yapar
 
 - **WPS / PQR takibi:** kaynak prosedürleri ve nitelendirme kayıtları, ilişkili kayıt kontrolü, kaynak şematiği.

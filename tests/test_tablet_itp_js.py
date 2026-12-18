@@ -424,7 +424,7 @@ def test_oturum_kapaninca_acik_panel_kapanir_onay_sormadan():
     assert "durum.form = null; paneliKapat();" in f
     kod = (_DIALOG + _islev("oturumKapandi") + "\nvar sordu = 0;\n"
            "function kaybiOnayla() { sordu++; return false; }\n"
-           "function yoneticiYoklamaDurdur() {} function depo() {} function t(x) { return x; }\n"
+           "function yoneticiYoklamaDurdur() {} function depo() {} function t(x) { return x; } var cevrimdisi = { nesil: 0 };\n"
            "function girisGoster() { log.push('giris'); }\n"
            + _islev("perdeTemizle") + "\n" + _islev("paneliKapat") + "\n"
            "durum.onbellek = {}; perde.open = true; var k = 0; durum.form = { kapaninca: function () { k++; } };\n"
